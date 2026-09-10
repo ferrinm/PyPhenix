@@ -84,7 +84,13 @@ generate_plate_overview(
 For N selected channels the call writes `2**N − 1` PNGs (singletons +
 every merge subset) and a single `*_overview.json` sidecar capturing the
 input parameters, plate-wide contrast limits, channel→colormap assignments,
-and pyphenix version.
+and the pyphenix and plate-overview versions.
+
+The drawing is done by
+[plate-overview](https://github.com/ferrinm/plate-overview), a
+vendor-neutral package. pyphenix supplies the Phenix half: the plate
+facts and one method that reads one well. Use plate-overview directly to
+render the same montage from another acquisition format.
 
 #### Full GUI install (napari widget)
 
