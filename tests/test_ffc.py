@@ -249,3 +249,20 @@ def test_apply_ffc_apply_false_returns_input_unchanged():
     data = np.full((1, 1, 1, 4, 4), 100, dtype=np.uint16)
     out = reader.apply_ffc(data, [1], apply=False, verbose=False)
     assert out is data
+
+
+@pytest.mark.parametrize("coefficients", ["[[not_a_number]], Dims: [2, 2]", "[[1..2]]"])
+def test_malformed_ffc_coefficients_warn_without_polluting_stdout(
+    coefficients, capsys
+):
+    from pyphenix._reader import parse_ffc_string
+
+    text = (
+        "{Background: {Profile: {Type: Polynomial, Coefficients: "
+        + coefficients
+        + "}}}"
+    )
+    with pytest.warns(UserWarning, match="ERROR parsing Coefficients"):
+        parsed = parse_ffc_string(text)
+    assert "Coefficients" not in parsed["Background"]["Profile"]
+    assert capsys.readouterr().out == ""
