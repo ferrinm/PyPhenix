@@ -1,0 +1,8 @@
+{
+  "matplotlib": "3.11.1",
+  "well_px": 80,
+  "files": [
+    "MOCK001_overview_ch1.png",
+    "MOCK001_overview_merge_all.png"
+  ]
+}
