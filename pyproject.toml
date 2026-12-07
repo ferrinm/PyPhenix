@@ -60,6 +60,16 @@ dev = [
     "napari[qt]",
     "pandas",
     "Pillow",
+    # test_render_matches_golden compares the rendered overview against
+    # tests/data/golden per pixel. Matplotlib rasterizes text differently
+    # between releases, so the test skips itself unless the version matches
+    # the one that wrote the goldens. Without this pin the test skips in
+    # every environment and the comparison never runs.
+    # The version lives in tests/data/golden/golden_meta.json. Change both
+    # together, and regenerate the goldens with tests/make_goldens.py.
+    # Matplotlib 3.11 needs Python 3.11, so Python 3.10 keeps 3.10.x and
+    # skips the comparison.
+    "matplotlib==3.11.1; python_version >= '3.11'",
 ]
 
 [project.entry-points."napari.manifest"]
