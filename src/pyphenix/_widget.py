@@ -1,8 +1,8 @@
 import subprocess
 import sys
-import warnings
 import napari
 from napari.utils import notifications
+from packaging.version import Version
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -20,27 +20,41 @@ from ._colormaps import channel_color
 from ._overview import generate_plate_overview
 from ._save import save_numpy, save_ome_tiff
 
+_NAPARI_VERSION = Version(napari.__version__)
+
+
 def _show_scale_bar(viewer) -> None:
     """
-    Turn a viewer's scale bar on and label it in µm.
+    Turn a viewer's scale bar on and label it in micrometres.
 
-    - napari <0.8 reads the unit from the scale bar overlay
-    - napari >=0.8 computes it from ``Layer.units`` instead
-    Setting it unconditionally keeps both working until napari 0.10.0
-    The warnings are silenced: there is nothing a user can do about them.
+    napari moved this API three times:
 
-    TODO: Revisit once napari 0.10.0 is released when it will error.
+    - Before 0.8, the overlay holds the unit.
+    - From 0.8, napari derives the unit from ``Layer.units``, and the
+      setter does nothing.
+    - From 0.9, the overlay moved to ``viewer.canvas.overlays.scale_bar``.
+      ``viewer.scale_bar`` stays as a deprecated alias.
+    - From 0.10, the ``unit`` field is gone. An assignment raises
+      ``ValidationError``.
+
+    ``_add_layers_to_viewer`` and ``_add_annotation_to_viewer`` set
+    ``Layer.units`` on every layer, so napari 0.8 and later label the bar
+    without help. Only napari before 0.8 needs the unit set here.
 
     Parameters
     ----------
     viewer : napari.Viewer
-        Viewer whose scale bar should be shown.
+        Viewer whose scale bar must be shown.
     """
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', DeprecationWarning)
-        warnings.simplefilter('ignore', FutureWarning)
-        viewer.scale_bar.visible = True
-        viewer.scale_bar.unit = "µm"
+    try:
+        scale_bar = viewer.canvas.overlays.scale_bar  # napari >=0.9
+    except AttributeError:
+        scale_bar = viewer.scale_bar  # napari <0.9
+
+    scale_bar.visible = True
+
+    if _NAPARI_VERSION < Version("0.8"):
+        scale_bar.unit = "µm"
 
 
 def _normalise_well_str(well: str) -> str:
@@ -1753,7 +1767,10 @@ class PhenixDataLoaderWidget(QWidget):
             # 4-D viewer: (T, Z, Y, X) — place at t=0, z=0
             point_coord = np.array([[0, 0, y_pos, x_pos]])
             pts_scale = (1, 1, 1, 1)
-            pts_units = ('s', 'µm', 'µm', 'µm')
+            # The time axis counts frames, so it carries no physical
+            # unit. An empty string makes napari report it as
+            # dimensionless. See _add_layers_to_viewer for the reason.
+            pts_units = ('', 'µm', 'µm', 'µm')
         else:
             # 3-D viewer: (Z, Y, X) — place at z=0
             point_coord = np.array([[0, y_pos, x_pos]])
@@ -1762,8 +1779,10 @@ class PhenixDataLoaderWidget(QWidget):
 
         layer_name = f"label: {label_text.splitlines()[0]}"
 
+        # 'string' replaced 'text' in napari 0.4.16. The old key still
+        # works, but it emits a DeprecationWarning on every add.
         text_props = {
-            'text': [label_text],
+            'string': [label_text],
         }
 
         layer = target_viewer.add_points(
@@ -1961,7 +1980,7 @@ class PhenixDataLoaderWidget(QWidget):
             new_viewer, label, (0.0, 0.0), scale, has_time
         )
 
-        _show_scale_bar(new_viewer)
+        # _add_layers_to_viewer above already showed the scale bar.
         new_viewer.reset_view()
 
     # ------------------------------------------------------------------
@@ -2157,7 +2176,13 @@ class PhenixDataLoaderWidget(QWidget):
                 channel_data = data[:, ch_idx, :, :, :]
                 scale = (1, z_step, pixel_size_y, pixel_size_x)
                 translate = (0, 0, ty, tx)
-                units = ('s', 'µm', 'µm', 'µm')
+                # The time scale above is 1 per frame, not 1 second per
+                # frame, so the axis must not claim seconds. napari would
+                # then read frame 3 of a 10-minute interval series as
+                # "3 s". The real offsets live in
+                # OperaPhenixMetadata.timepoint_offsets, which this code
+                # does not use yet, so the axis stays dimensionless.
+                units = ('', 'µm', 'µm', 'µm')
             else:
                 channel_data = data[0, ch_idx, :, :, :]
                 scale = (z_step, pixel_size_y, pixel_size_x)

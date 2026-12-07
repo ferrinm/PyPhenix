@@ -2065,7 +2065,10 @@ def phenix_reader(path):
         if data.shape[0] > 1:  # Multiple timepoints
             channel_data = data[:, ch_idx, :, :, :]
             scale = (1, z_step, pixel_size_y, pixel_size_x)
-            units = ('s', 'µm', 'µm', 'µm')
+            # The time scale above is 1 per frame, not 1 second per
+            # frame, so the axis must not claim seconds. An empty string
+            # makes napari report it as dimensionless.
+            units = ('', 'µm', 'µm', 'µm')
         else:
             channel_data = data[0, ch_idx, :, :, :]
             scale = (z_step, pixel_size_y, pixel_size_x)

@@ -523,3 +523,77 @@ def test_save_dialog_filter_follows_format(widget_with_viewer, monkeypatch,
 
     widget._browse_save_path()
     assert expected in captured['filter']
+
+
+# ----------------------------------------------------------------------
+# Scale bar: napari moved this API three times. See _show_scale_bar.
+# ----------------------------------------------------------------------
+
+class _ScaleBarWithoutUnit:
+    """A napari >=0.10 ScaleBarOverlay, which has no ``unit`` field."""
+
+    def __init__(self):
+        self.visible = False
+
+    def __setattr__(self, name, value):
+        if name == "unit":
+            raise ValueError(
+                '"ScaleBarOverlay" object has no field "unit"'
+            )
+        object.__setattr__(self, name, value)
+
+
+class _ScaleBarWithUnit:
+    """A napari <0.8 ScaleBarOverlay, which holds the unit itself."""
+
+    def __init__(self):
+        self.visible = False
+        self.unit = None
+
+
+def _viewer_with(scale_bar, new_location):
+    """Build a stub viewer that holds ``scale_bar``.
+
+    napari <0.9 exposes the overlay as ``viewer.scale_bar``. napari >=0.9
+    exposes it as ``viewer.canvas.overlays.scale_bar``.
+    """
+    overlays = type("Overlays", (), {"scale_bar": scale_bar})()
+    if new_location:
+        canvas = type("Canvas", (), {"overlays": overlays})()
+        return type("Viewer", (), {"canvas": canvas})()
+    return type("Viewer", (), {"scale_bar": scale_bar})()
+
+
+@pytest.mark.parametrize("version", ["0.8.0", "0.9.0", "0.10.0", "0.11.0"])
+def test_show_scale_bar_leaves_unit_alone_from_napari_08(monkeypatch,
+                                                         version):
+    """From napari 0.8 the unit comes from Layer.units.
+
+    napari 0.10 removed the field, so an assignment raises. Writing it
+    unconditionally broke every Visualize action on napari 0.10.
+    """
+    from packaging.version import Version
+    import pyphenix._widget as widget_module
+
+    monkeypatch.setattr(widget_module, "_NAPARI_VERSION", Version(version))
+    scale_bar = _ScaleBarWithoutUnit()
+    viewer = _viewer_with(scale_bar, new_location=True)
+
+    widget_module._show_scale_bar(viewer)
+
+    assert scale_bar.visible is True
+
+
+def test_show_scale_bar_sets_unit_before_napari_08(monkeypatch):
+    """Before napari 0.8 the overlay is the only source of the unit."""
+    from packaging.version import Version
+    import pyphenix._widget as widget_module
+
+    monkeypatch.setattr(widget_module, "_NAPARI_VERSION", Version("0.7.1"))
+    scale_bar = _ScaleBarWithUnit()
+    viewer = _viewer_with(scale_bar, new_location=False)
+
+    widget_module._show_scale_bar(viewer)
+
+    assert scale_bar.visible is True
+    assert scale_bar.unit == "µm"
