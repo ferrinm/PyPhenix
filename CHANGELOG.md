@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The plate overview renderer moved out of pyphenix.** It now lives in
+  [plate-overview](https://github.com/ferrinm/plate-overview), a
+  vendor-neutral package, and pyphenix depends on release 0.1.0 of it.
+  `generate_plate_overview()` is a Phenix adapter over that renderer: it
+  builds the plate facts, it satisfies the render port with one method
+  that reads one well, and it calls in. No colormap construction, no
+  downsampling, no contrast computation, and no PNG composition is left
+  in this repository. ([#33])
+- The signature and the return value of `generate_plate_overview()` are
+  unchanged, and the rendered PNGs are pixel-identical to the ones the
+  old renderer produced. `tests/test_overview.py` pins that against
+  golden images under `tests/data/golden`. ([#33])
+- **Breaking:** the JSON sidecar no longer records `experiment_path`. It
+  records `source_name`, the basename of the same path. A sidecar pasted
+  into a public issue must not leak a filesystem layout, which is the
+  rule plate-overview applies to every consumer. The sidecar also gained
+  `plate_overview_version` beside the existing `pyphenix_version`. ([#33])
+
+[#33]: https://github.com/ferrinm/PyPhenix/issues/33
+
 ## 0.6.0 — 2026-09-01
 
 ### Added

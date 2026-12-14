@@ -12,6 +12,16 @@ from pyphenix import generate_plate_overview
 
 PHENIX_NS = "43B2A954-E3C3-47E1-B392-6635266B0DD3/HarmonyV7"
 
+# Golden PNGs pin the rendered output against the mock plate. One
+# singleton (the viridis path) and one merge (the additive path) cover
+# both ways a cell is drawn. Regenerate with ``tests/make_goldens.py``.
+GOLDEN_DIR = Path(__file__).resolve().parent / "data" / "golden"
+GOLDEN_WELL_PX = 80
+GOLDEN_COMBOS = (
+    "MOCK001_overview_ch1.png",
+    "MOCK001_overview_merge_all.png",
+)
+
 
 def _add_text(parent, tag, text, **attrs):
     el = ET.SubElement(parent, tag, **attrs)
@@ -54,11 +64,12 @@ def _add_image_entry(images_el, row, col, ch_id, ch_name):
     return fname
 
 
-@pytest.fixture
-def mock_plate(tmp_path):
+def build_mock_plate(tmp_path):
     """A 2×2 plate, every well populated, 3 channels, 1 field, 1 z, 1 tp.
 
-    Image size is 60×60 so tests stay fast.
+    Image size is 60×60 so tests stay fast. The pixel values come from a
+    seeded generator, so every call writes the same plate. The golden
+    PNGs under ``tests/data/golden`` depend on that.
     """
     images_dir = tmp_path / "Images"
     images_dir.mkdir()
@@ -117,6 +128,12 @@ def mock_plate(tmp_path):
         images_dir / "Index.xml", encoding="utf-8", xml_declaration=True
     )
     return tmp_path
+
+
+@pytest.fixture
+def mock_plate(tmp_path):
+    """The mock plate, built into a temporary directory."""
+    return build_mock_plate(tmp_path)
 
 
 def test_writes_all_combos_and_sidecar(mock_plate, tmp_path):
@@ -189,6 +206,40 @@ def test_sidecar_contents(mock_plate, tmp_path):
     assert sidecar["objective_magnification"] == "40"
     assert "pyphenix_version" in sidecar
     assert sidecar["pixel_size_m"][0] == pytest.approx(3.0e-7)
+
+
+def test_sidecar_records_both_versions(mock_plate, tmp_path):
+    """The sidecar names the adapter and the renderer that drew it."""
+    out = tmp_path / "overviews"
+    generate_plate_overview(
+        experiment_path=mock_plate,
+        output_dir=out,
+        well_px=80,
+        verbose=False,
+    )
+    sidecar = json.loads((out / "MOCK001_overview.json").read_text())
+    assert sidecar["pyphenix_version"]
+    assert sidecar["plate_overview_version"]
+
+
+def test_sidecar_records_a_name_not_a_path(mock_plate, tmp_path):
+    """The sidecar must not leak the filesystem layout.
+
+    Before the move, the sidecar wrote the whole ``experiment_path``.
+    plate-overview records a basename under ``source_name`` instead, so
+    a sidecar pasted into a public issue carries no directory tree.
+    """
+    out = tmp_path / "overviews"
+    generate_plate_overview(
+        experiment_path=mock_plate,
+        output_dir=out,
+        well_px=80,
+        verbose=False,
+    )
+    sidecar = json.loads((out / "MOCK001_overview.json").read_text())
+    assert "experiment_path" not in sidecar
+    assert sidecar["source_name"] == Path(mock_plate).name
+    assert "/" not in sidecar["source_name"]
 
 
 def test_channels_filter_limits_combos(mock_plate, tmp_path):
@@ -302,101 +353,195 @@ def test_overview_works_when_napari_is_blocked():
     )
 
 
-def test_resolve_field_label():
-    from pyphenix._overview import _resolve_field_label
-
-    assert _resolve_field_label("stitched", True, None) == "stitched"
-    assert _resolve_field_label(3, False, 3) == "3"
-    assert _resolve_field_label(None, False, None) == "per-well first"
-
-
-def test_resolve_z_label():
-    from pyphenix._overview import _resolve_z_label
-
-    assert _resolve_z_label(None) == "all"
-    assert _resolve_z_label(2) == "[2]"
-    assert _resolve_z_label([1, 2, 3]) == "[1, 2, 3]"
+# ── The adapter over plate-overview ───────────────────────────────────
+# The label helpers, the colormaps, the downsampling and the figure
+# composition now live in plate-overview, and are tested there. What
+# pyphenix owns is the adapter: the facts it reports and the pixels it
+# hands over.
 
 
-def test_combo_label():
-    from pyphenix._overview import _combo_label
+def test_module_holds_no_renderer():
+    """AC-1: pyphenix contains no rendering code of its own."""
+    import pyphenix._overview as overview_module
 
-    names = {1: "DAPI", 2: "Alexa 488", 3: "mCherry"}
-    assert _combo_label((1,), names, 3) == "Ch1: DAPI"
-    assert _combo_label((1, 2, 3), names, 3) == "Merge: all channels"
-    assert _combo_label((1, 3), names, 3) == "Merge: Ch1 + Ch3"
-
-
-def test_options_label_includes_all_user_controllable_options():
-    from pyphenix._overview import _options_label
-
-    line = _options_label(
-        objective_mag="40",
-        field_label="stitched",
-        timepoint_label="0",
-        z_label="all",
-        ffc_label="on",
-    )
-    for fragment in (
-        "Objective: 40×",
-        "Field: stitched",
-        "T: 0",
-        "Z: all",
-        "FFC: on",
+    src = Path(overview_module.__file__).read_text()
+    for banned in (
+        "matplotlib",
+        "LinearSegmentedColormap",
+        "colormaps[",
+        "percentile",
+        "savefig",
+        "add_axes",
+        "imshow",
     ):
-        assert fragment in line
+        assert banned not in src, (
+            f"_overview.py must not render; found {banned!r}"
+        )
 
 
-def test_options_label_omits_objective_when_unknown():
-    from pyphenix._overview import _options_label
+def test_well_source_satisfies_the_render_port(mock_plate):
+    """AC-4: the port is enough, with no Phenix-shaped addition."""
+    from plate_overview import WellSource
 
-    line = _options_label(
-        objective_mag=None,
-        field_label="per-well first",
-        timepoint_label="1",
-        z_label="[2]",
-        ffc_label="off",
+    from pyphenix._overview import _PhenixWellSource
+    from pyphenix._reader import OperaPhenixReader
+
+    reader = OperaPhenixReader(str(mock_plate), verbose=False)
+    assert isinstance(_PhenixWellSource(reader), WellSource)
+
+
+def test_plate_facts_report_the_mock_plate(mock_plate):
+    from pyphenix._overview import _plate_facts
+    from pyphenix._reader import OperaPhenixReader
+
+    reader = OperaPhenixReader(str(mock_plate), verbose=False)
+    facts = _plate_facts(reader, Path(mock_plate), None)
+
+    assert facts["plate_id"] == "MOCK001"
+    assert facts["plate_rows"] == 2
+    assert facts["plate_columns"] == 2
+    assert facts["channel_ids"] == [1, 2, 3]
+    assert facts["channel_names"] == {
+        1: "DAPI",
+        2: "Alexa 488",
+        3: "mCherry",
+    }
+    assert facts["timepoints"] == [1]
+    assert facts["fields"] == [1]
+    assert facts["well_field_map"] == {
+        (1, 1): [1],
+        (1, 2): [1],
+        (2, 1): [1],
+        (2, 2): [1],
+    }
+    assert facts["image_size"] == (60, 60)
+    assert facts["pixel_size_m"] == pytest.approx((3.0e-7, 3.0e-7))
+    assert facts["objective_magnification"] == "40"
+    assert facts["channel_colors"] == {1: "cyan", 2: "green", 3: "magenta"}
+
+
+def test_plate_facts_cover_every_required_port_key(mock_plate):
+    from plate_overview._port import _RequiredPlateFacts
+
+    from pyphenix._overview import _plate_facts
+    from pyphenix._reader import OperaPhenixReader
+
+    reader = OperaPhenixReader(str(mock_plate), verbose=False)
+    facts = _plate_facts(reader, Path(mock_plate), None)
+    assert set(_RequiredPlateFacts.__annotations__) <= set(facts)
+
+
+def test_plate_facts_report_the_wells_the_reader_lists(mock_plate):
+    """The renderer visits the keys of the well-field map."""
+    from pyphenix._overview import _plate_facts
+    from pyphenix._reader import OperaPhenixReader
+
+    reader = OperaPhenixReader(str(mock_plate), verbose=False)
+    facts = _plate_facts(reader, Path(mock_plate), None)
+    assert sorted(facts["well_field_map"]) == reader.get_available_wells()
+
+
+def test_channel_colors_follow_the_selection(mock_plate):
+    """A filtered run colors the channels it kept, and only those."""
+    from pyphenix._overview import _plate_facts
+    from pyphenix._reader import OperaPhenixReader
+
+    reader = OperaPhenixReader(str(mock_plate), verbose=False)
+    facts = _plate_facts(reader, Path(mock_plate), [1, 3])
+    assert facts["channel_colors"] == {1: "cyan", 3: "magenta"}
+
+
+def test_read_well_returns_czyx(mock_plate):
+    from pyphenix._overview import _PhenixWellSource
+    from pyphenix._reader import OperaPhenixReader
+
+    reader = OperaPhenixReader(str(mock_plate), verbose=False)
+    arr = _PhenixWellSource(reader).read_well(
+        row=1,
+        column=1,
+        field=1,
+        stitch_fields=False,
+        timepoint=1,
+        channels=[1, 3],
+        z_slices=None,
+        apply_ffc=True,
     )
-    assert "Objective" not in line
-    assert "Field: per-well first" in line
-    assert "FFC: off" in line
+    # (C, Z, Y, X) with C in the order that was asked for.
+    assert arr.shape == (2, 1, 60, 60)
+
+    expected, _ = reader.read_data(
+        row=1,
+        column=1,
+        field=1,
+        stitch_fields=False,
+        timepoints=1,
+        channels=[1, 3],
+        z_slices=None,
+        apply_ffc=True,
+        verbose=False,
+    )
+    assert np.array_equal(arr, expected[0])
 
 
-def test_subtitle_renders_into_png(mock_plate, tmp_path):
-    # The rendered figure carries the new subtitle/options as fig.texts.
-    # Render via the public API into a tmp dir, then re-render one combo
-    # in-process to inspect the matplotlib figure's text content.
+def test_read_well_gives_the_renderer_full_resolution_pixels(mock_plate):
+    """The renderer downsamples. An adapter that resamples first shifts
+    the plate contrast, so the array must arrive at full size."""
+    from pyphenix._overview import _PhenixWellSource, _plate_facts
+    from pyphenix._reader import OperaPhenixReader
+
+    reader = OperaPhenixReader(str(mock_plate), verbose=False)
+    facts = _plate_facts(reader, Path(mock_plate), None)
+    arr = _PhenixWellSource(reader).read_well(
+        row=1,
+        column=1,
+        field=1,
+        stitch_fields=False,
+        timepoint=1,
+        channels=[1, 2, 3],
+        z_slices=None,
+        apply_ffc=True,
+    )
+    assert arr.shape[2:] == facts["image_size"]
+
+
+@pytest.mark.parametrize("golden_name", GOLDEN_COMBOS)
+def test_render_matches_golden(mock_plate, tmp_path, golden_name):
+    """The rendered PNG is pixel-identical to the pre-move renderer.
+
+    The goldens were produced before the renderer moved into
+    ``plate-overview``. Consolidating on one renderer is the point of
+    the move, so a pixel difference here is a failure, not a warning.
+
+    Matplotlib rasterizes text differently between releases, so the
+    comparison runs only against the version that wrote the goldens.
+    """
     import matplotlib
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    meta = json.loads((GOLDEN_DIR / "golden_meta.json").read_text())
+    if matplotlib.__version__ != meta["matplotlib"]:
+        pytest.skip(
+            f"goldens were written with matplotlib {meta['matplotlib']}, "
+            f"this environment has {matplotlib.__version__}"
+        )
 
+    matplotlib.use("Agg")
     out = tmp_path / "overviews"
     generate_plate_overview(
         experiment_path=mock_plate,
         output_dir=out,
-        well_px=80,
+        well_px=meta["well_px"],
         verbose=False,
     )
-    # The PNGs are written from a closed figure, so we can't inspect them
-    # directly. Instead, drive the public helpers to confirm what would
-    # be drawn.
-    from pyphenix._overview import _combo_label, _options_label
 
-    line1 = _combo_label((1,), {1: "DAPI", 2: "Alexa 488", 3: "mCherry"}, 3)
-    line2 = _options_label(
-        objective_mag="40",
-        field_label="per-well first",
-        timepoint_label="1",
-        z_label="all",
-        ffc_label="on",
+    rendered = np.asarray(Image.open(out / golden_name).convert("RGBA"))
+    golden = np.asarray(Image.open(GOLDEN_DIR / golden_name).convert("RGBA"))
+    assert rendered.shape == golden.shape, (
+        f"{golden_name}: rendered {rendered.shape}, golden {golden.shape}"
     )
-    assert line1 == "Ch1: DAPI"
-    assert "Field: per-well first" in line2
-    assert "T: 1" in line2
-    assert "Z: all" in line2
-    assert "FFC: on" in line2
-    plt.close("all")
+    differing = int(np.count_nonzero(np.any(rendered != golden, axis=-1)))
+    assert differing == 0, (
+        f"{golden_name}: {differing} pixels differ from the golden"
+    )
 
 
 def test_empty_well_yields_blank_cell(mock_plate, tmp_path):

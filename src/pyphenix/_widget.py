@@ -2,6 +2,7 @@ import subprocess
 import sys
 import napari
 from napari.utils import notifications
+from packaging.version import Version
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -18,6 +19,43 @@ from ._reader import OperaPhenixReader
 from ._colormaps import channel_color
 from ._overview import generate_plate_overview
 from ._save import save_numpy, save_ome_tiff
+
+_NAPARI_VERSION = Version(napari.__version__)
+
+
+def _show_scale_bar(viewer) -> None:
+    """
+    Turn a viewer's scale bar on and label it in micrometres.
+
+    napari moved this API three times:
+
+    - Before 0.8, the overlay holds the unit.
+    - From 0.8, napari derives the unit from ``Layer.units``, and the
+      setter does nothing.
+    - From 0.9, the overlay moved to ``viewer.canvas.overlays.scale_bar``.
+      ``viewer.scale_bar`` stays as a deprecated alias.
+    - From 0.10, the ``unit`` field is gone. An assignment raises
+      ``ValidationError``.
+
+    ``_add_layers_to_viewer`` and ``_add_annotation_to_viewer`` set
+    ``Layer.units`` on every layer, so napari 0.8 and later label the bar
+    without help. Only napari before 0.8 needs the unit set here.
+
+    Parameters
+    ----------
+    viewer : napari.Viewer
+        Viewer whose scale bar must be shown.
+    """
+    try:
+        scale_bar = viewer.canvas.overlays.scale_bar  # napari >=0.9
+    except AttributeError:
+        scale_bar = viewer.scale_bar  # napari <0.9
+
+    scale_bar.visible = True
+
+    if _NAPARI_VERSION < Version("0.8"):
+        scale_bar.unit = "µm"
+
 
 def _normalise_well_str(well: str) -> str:
     """
@@ -1729,43 +1767,44 @@ class PhenixDataLoaderWidget(QWidget):
             # 4-D viewer: (T, Z, Y, X) — place at t=0, z=0
             point_coord = np.array([[0, 0, y_pos, x_pos]])
             pts_scale = (1, 1, 1, 1)
+            # The time axis counts frames, so it carries no physical
+            # unit. An empty string makes napari report it as
+            # dimensionless. See _add_layers_to_viewer for the reason.
+            pts_units = ('', 'µm', 'µm', 'µm')
         else:
             # 3-D viewer: (Z, Y, X) — place at z=0
             point_coord = np.array([[0, y_pos, x_pos]])
             pts_scale = (1, 1, 1)
+            pts_units = ('µm', 'µm', 'µm')
 
         layer_name = f"label: {label_text.splitlines()[0]}"
 
+        # 'string' replaced 'text' in napari 0.4.16. The old key still
+        # works, but it emits a DeprecationWarning on every add.
         text_props = {
-            'text': [label_text],
+            'string': [label_text],
         }
 
-        # napari >=0.5 renamed edge_color → border_color and removed
-        # the old name.  Try the new API first, fall back to old.
-        points_kwargs = dict(
+        layer = target_viewer.add_points(
             data=point_coord,
             name=layer_name,
             text=text_props,
             size=0,  # invisible point
             face_color='transparent',
+            border_color='transparent',
             scale=pts_scale,
         )
 
-        try:
-            target_viewer.add_points(
-                border_color='transparent', **points_kwargs
-            )
-        except TypeError:
-            # Older napari that still uses edge_color
-            target_viewer.add_points(
-                edge_color='transparent', **points_kwargs
-            )
-
         # Style the text after adding — napari sets defaults on add
-        layer = target_viewer.layers[layer_name]
         layer.text.color = 'white'
         layer.text.size = 14
         layer.text.anchor = 'upper_left'
+
+        # The coordinates above are already world (physical) values, so this
+        # layer is in µm too. napari >=0.8 derives the scale bar unit from
+        # *all* layers and falls back to pixels if any one of them disagrees,
+        # so the annotation needs units as much as the image layers do.
+        layer.units = pts_units
 
         return layer_name
 
@@ -1941,8 +1980,7 @@ class PhenixDataLoaderWidget(QWidget):
             new_viewer, label, (0.0, 0.0), scale, has_time
         )
 
-        new_viewer.scale_bar.visible = True
-        new_viewer.scale_bar.unit = "µm"
+        # _add_layers_to_viewer above already showed the scale bar.
         new_viewer.reset_view()
 
     # ------------------------------------------------------------------
@@ -2138,10 +2176,18 @@ class PhenixDataLoaderWidget(QWidget):
                 channel_data = data[:, ch_idx, :, :, :]
                 scale = (1, z_step, pixel_size_y, pixel_size_x)
                 translate = (0, 0, ty, tx)
+                # The time scale above is 1 per frame, not 1 second per
+                # frame, so the axis must not claim seconds. napari would
+                # then read frame 3 of a 10-minute interval series as
+                # "3 s". The real offsets live in
+                # OperaPhenixMetadata.timepoint_offsets, which this code
+                # does not use yet, so the axis stays dimensionless.
+                units = ('', 'µm', 'µm', 'µm')
             else:
                 channel_data = data[0, ch_idx, :, :, :]
                 scale = (z_step, pixel_size_y, pixel_size_x)
                 translate = (0, ty, tx)
+                units = ('µm', 'µm', 'µm')
 
             nonzero_data = channel_data[channel_data > 0]
             if len(nonzero_data) > 0:
@@ -2159,6 +2205,7 @@ class PhenixDataLoaderWidget(QWidget):
                 scale=scale,
                 translate=translate,
                 contrast_limits=contrast_limits,
+                units=units,
             )
 
             added_names.append(layer_name)
@@ -2189,8 +2236,7 @@ class PhenixDataLoaderWidget(QWidget):
 
         target_viewer.title = title
 
-        target_viewer.scale_bar.visible = True
-        target_viewer.scale_bar.unit = "µm"
+        _show_scale_bar(target_viewer)
 
         target_viewer.reset_view()
 
