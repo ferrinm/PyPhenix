@@ -1,7 +1,10 @@
 import math
 import random
 import re
+import subprocess
+import sys
 import threading
+import warnings
 from collections import OrderedDict, UserList
 import numpy as np
 import pytest
@@ -9,6 +12,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from pyphenix import (
+    MissingImageWarning,
     napari_get_reader,
     OperaPhenixReader,
     UnsupportedHarmonyVersionError,
@@ -597,6 +601,45 @@ def test_lazy_array_missing_image_reads_as_zeros_once(lazy_array, absence):
     assert (info["cache_misses"], info["cache_hits"]) == (0, 0)
 
 
+def test_lazy_array_warns_once_on_the_first_missing_image(lazy_array):
+    """Zeros for a missing image look exactly like a genuinely black field,
+    so the absence has to be said out loud. This path reads one image at a
+    time and never sees the whole picture, so it warns on the first gap
+    rather than per plane -- a broken **Well** has hundreds."""
+    lazy, _ = lazy_array
+    (lazy.images_path / "p0_0_0.tiff").unlink()
+    (lazy.images_path / "p0_0_1.tiff").unlink()
+
+    with pytest.warns(MissingImageWarning, match="read as zero"):
+        assert not lazy[0, 0, 0].any()
+
+    with warnings.catch_warnings(record=True) as later:
+        warnings.simplefilter("always")
+        lazy[0, 0, 1]  # a second, different gap
+        lazy[0, 0, 0]  # and the first one again
+    assert [w for w in later if w.category is MissingImageWarning] == []
+    assert lazy.get_cache_info()["missing_images"] == 2
+
+
+def test_missing_image_warning_is_not_deduplicated():
+    """Once per reader, not once per process. The napari widget builds a new
+    reader on every **Load**, and Python's default filter shows a warning
+    once per (text, category, module, line) -- so the second Load of the
+    same broken experiment would say nothing at all.
+
+    Asserted in a fresh interpreter because pytest resets the filter list
+    around every test, which would hide whether importing pyphenix set it."""
+    probe = (
+        "import warnings, pyphenix\n"
+        "print(any(a == 'always' and c is pyphenix.MissingImageWarning\n"
+        "          for a, _, c, _, _ in warnings.filters))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True
+    )
+    assert done.stdout.strip() == "True", done.stderr
+
+
 def test_lazy_array_cache_drops_the_least_recently_used_image(lazy_array):
     """The cache is bounded, and keeps what was used most recently -- so
     re-reading an image has to count as use, not just as an answer."""
@@ -664,6 +707,36 @@ def test_lazy_array_coordinate_read_reads_each_image_once(
     assert np.array_equal(lazy[key], expected[key])
     assert len(opened) == 2
     assert len(set(opened)) == 2
+
+
+def test_lazy_array_file_by_file_read_reads_each_image_once(
+    lazy_array, monkeypatch
+):
+    """A key naming the same image more than once opens it once, even when
+    the read is too wide for the cache to absorb the repeat.
+
+    The coordinates path has grouped by image since it was written. This
+    path read per element, so np.repeat(ts, 3) opened every file three
+    times -- three times the disk traffic on a long timelapse, and nothing
+    else catches it once the read outgrows the cache."""
+    from PIL import Image as PILImage
+
+    lazy, expected = lazy_array
+    lazy._max_cache_size = 0  # nothing is kept, so a reopen would show
+    opened = []
+    real_open = PILImage.open
+    monkeypatch.setattr(
+        PILImage, "open",
+        lambda path, *a, **kw: (opened.append(path), real_open(path, *a, **kw))[1],
+    )
+
+    # Advanced indexing on T alone, so the key splits and lands here. Every
+    # image is named three times.
+    key = (np.repeat(np.arange(LAZY_SHAPE[0]), 3),)
+
+    assert np.array_equal(lazy[key], expected[key])
+    assert len(opened) == math.prod(LAZY_SHAPE[:3])
+    assert len(opened) == len(set(opened))
 
 
 def test_lazy_array_bulk_read_reads_past_the_cache(lazy_array):

@@ -12,7 +12,11 @@ import warnings
 
 from ._colormaps import channel_color
 from ._save import save_numpy, save_ome_tiff
-from .errors import FFCCoverageWarning, UnsupportedHarmonyVersionError
+from .errors import (
+    FFCCoverageWarning,
+    MissingImageWarning,
+    UnsupportedHarmonyVersionError,
+)
 
 
 HARMONY_NAMESPACES = {
@@ -429,7 +433,12 @@ class LazyImageArray:
         """
         if not isinstance(key, tuple):
             key = (key,)
-        width = sum(_axes_consumed(k) for k in key)
+        # Measured once. _axes_consumed falls through to np.asarray for an
+        # entry without .ndim and .dtype -- a list, a range, a UserList --
+        # so walking the key twice would materialise a large list index
+        # twice before numpy materialises it again for the real read.
+        widths = [_axes_consumed(k) for k in key]
+        width = sum(widths)
         dots = [n for n, k in enumerate(key) if k is Ellipsis]
         advanced = any(map(_may_trigger_advanced, key))
         if width > self.ndim or len(dots) > 1:
@@ -437,12 +446,15 @@ class LazyImageArray:
         if dots and width == self.ndim and advanced:
             return None  # a zero-width ellipsis separating advanced indices
         at = dots[0] if dots else len(key)
-        key = key[:at] + (slice(None),) * (self.ndim - width) + key[at + 1:]
+        pad = self.ndim - width
+        key = key[:at] + (slice(None),) * pad + key[at + 1:]
+        # The ellipsis consumed no axes; each slice replacing it consumes one.
+        widths = widths[:at] + [1] * pad + widths[at + 1:]
 
         n_files = self.ndim - 2
         axis = split = 0
         while axis < n_files:
-            axis += _axes_consumed(key[split])
+            axis += widths[split]
             split += 1
         if axis != n_files:
             return None  # a mask covering both sides; nowhere to split
@@ -451,6 +463,29 @@ class LazyImageArray:
         if advanced and any(map(_joins_the_broadcast, pixel_key)):
             return None  # a broadcast reaching into the image
         return file_key, pixel_key, not dots
+
+    def _note_missing(self, tcz):
+        """Remember that ``tcz`` has no file, and warn the first time.
+
+        The eager path prints a banner naming every gap it found. This path
+        reads one image at a time and never sees the whole picture, so it
+        warns once -- on the first gap -- rather than per plane. Without it a
+        partial acquisition reads as black pixels with nothing said, and the
+        lazy **Load** looks indistinguishable from a complete one.
+        """
+        first = not self._missing_images
+        self._missing_images.add(tcz)
+        if first:
+            warnings.warn(
+                f"No image file for (t, c, z) = {tcz} in this experiment. "
+                f"Those pixels read as zero, not as recorded signal. "
+                f"get_cache_info()['missing_images'] counts every gap found "
+                f"so far.",
+                MissingImageWarning,
+                # _note_missing -> _load -> _read_* -> __getitem__ -> caller.
+                # Both read paths sit at the same depth, so one value serves.
+                stacklevel=5,
+            )
 
     def _load(self, tcz, cache=True):
         """The pixels of the ``(t, c, z)`` image, or None if it has no file.
@@ -478,13 +513,13 @@ class LazyImageArray:
 
         path_info = self.image_paths.get(tcz)
         if path_info is None:
-            self._missing_images.add(tcz)
+            self._note_missing(tcz)
             return None
         full_path = self.construct_path_func(
             path_info['url'], path_info['row'], path_info['col']
         )
         if not full_path.exists():
-            self._missing_images.add(tcz)
+            self._note_missing(tcz)
             return None
 
         self._cache_misses += 1
@@ -499,8 +534,15 @@ class LazyImageArray:
 
         if cache:
             self._image_cache[tcz] = img
-            if len(self._image_cache) > self._max_cache_size:
-                self._image_cache.popitem(last=False)
+            # Check-then-act, on the same worker threads the pop above
+            # guards against: concurrent claims can empty the cache between
+            # the length and the eviction, and popitem raises on an empty
+            # dict. Losing this race costs an unevicted entry, not a read.
+            while len(self._image_cache) > self._max_cache_size:
+                try:
+                    self._image_cache.popitem(last=False)
+                except KeyError:
+                    break
         return img
 
     def __getitem__(self, key):
@@ -528,6 +570,12 @@ class LazyImageArray:
 
         ``cache`` defaults to caching the images read unless there are more
         of them than the cache could keep.
+
+        The read is grouped by image id, as :meth:`_read_by_coordinates`
+        does, so a key that names the same image more than once still opens
+        it once. Repeats are ordinary: ``a[np.repeat(ts, 3)]`` and a fancy
+        index that revisits a timepoint both produce them, and when the
+        read is too wide for the cache nothing else would catch it.
         """
         n_files = self.ndim - 2
         file_shape, pixel_shape = self.shape[:n_files], self.shape[n_files:]
@@ -540,13 +588,25 @@ class LazyImageArray:
         result = np.zeros(image_ids.shape + cropped.shape[n_files:],
                           dtype=self.dtype)
 
+        flat_ids = np.ravel(image_ids)
+        order = np.argsort(flat_ids, kind='stable')
+        touched, starts = np.unique(flat_ids[order], return_index=True)
+        ends = np.append(starts[1:], flat_ids.size)
+
         if cache is None:
-            cache = np.unique(image_ids).size <= self._max_cache_size
-        for out_pos, image_id in np.ndenumerate(image_ids):
+            cache = touched.size <= self._max_cache_size
+        # Freshly allocated above, so this is a view and the writes land in
+        # result. The image axes flatten to one; the pixel axes stay put.
+        # The length is spelled out rather than inferred with -1, which
+        # numpy cannot do when an empty pixel crop makes the array size 0.
+        flat_result = result.reshape(
+            (flat_ids.size,) + result.shape[image_ids.ndim:]
+        )
+        for image_id, start, end in zip(touched, starts, ends):
             tcz = tuple(int(i) for i in np.unravel_index(image_id, file_shape))
             img = self._load(tcz, cache)
             if img is not None:
-                result[out_pos] = img[pixel_key]
+                flat_result[order[start:end]] = img[pixel_key]
         return result[()] if collapse else result
 
     def _read_by_coordinates(self, key):
@@ -595,8 +655,11 @@ class LazyImageArray:
             if img is not None:
                 here = order[start:end]
                 flat_result[here] = np.ravel(img)[flat_pixels[here]]
-        # numpy's own choice of array-or-scalar, borrowed from the stand-in.
-        return result if isinstance(sel_ids, np.ndarray) else result[()]
+        # Always an array. A key reaches here only when _decompose declined
+        # it, and every reason it declines either involves advanced indexing
+        # -- which always produces an array -- or is a key numpy rejects, in
+        # which case ids[key] above has already raised.
+        return result
 
     def __array__(self, dtype=None, copy=None):
         """
