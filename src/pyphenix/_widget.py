@@ -991,7 +991,7 @@ class PhenixDataLoaderWidget(QWidget):
 
     def _load_metadata_csv(self):
         """Load the selected metadata CSV into the filter widget."""
-        # if self.path_input.text() is empty fall back to the Browse dialog
+        # if the metadata CSV field is empty, fall back to the Browse dialog
         csv_path = self.csv_path_input.text() or self._browse_metadata_csv()
         if not csv_path:
             return
@@ -1110,7 +1110,7 @@ class PhenixDataLoaderWidget(QWidget):
 
     def _load_experiment(self):
         """Load the selected experiment."""
-        # if self.path_input.text() is empty fall back to the Browse dialog
+        # if the experiment path field is empty, fall back to the Browse dialog
         exp_path = self.path_input.text() or self._browse_experiment()
         if not exp_path:
             return
@@ -1465,7 +1465,7 @@ class PhenixDataLoaderWidget(QWidget):
             notifications.show_warning("No data loaded to save")
             return
 
-        # if self.path_input.text() is empty fall back to the Browse dialog
+        # if the save path field is empty, fall back to the Browse dialog
         save_path = self.save_path_input.text() or self._browse_save_path()
         if not save_path:
             return
