@@ -21,6 +21,11 @@
   into a public issue must not leak a filesystem layout, which is the
   rule plate-overview applies to every consumer. The sidecar also gained
   `plate_overview_version` beside the existing `pyphenix_version`. ([#33])
+- The napari widget opens the Browse dialog when a path field is empty,
+  instead of showing a "Please select..." warning. This covers the
+  experiment path, the metadata CSV path and the save path. A path typed
+  or pasted into the field is still used as before, and a cancelled
+  dialog leaves the field untouched. ([#34])
 
 ### Internal
 
@@ -29,6 +34,7 @@
   package is unaffected. ([#37])
 
 [#33]: https://github.com/ferrinm/PyPhenix/issues/33
+[#34]: https://github.com/ferrinm/PyPhenix/pull/34
 [#37]: https://github.com/ferrinm/PyPhenix/pull/37
 
 ## 0.6.0 — 2026-09-01
