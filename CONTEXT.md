@@ -73,7 +73,25 @@ A JSON file written beside a primary output, holding metadata the primary file
 cannot carry itself. Two exist: one per **Plate overview** run, and one per
 numpy-format **Save**.
 
-### Plate overview (new)
+### Plate overview
+
+The renderer lives in the vendor-neutral `plate-overview` package. pyphenix
+supplies the Phenix half of it, so the terms below are shared with that
+package. Two of them have a different name on each side of the boundary.
+
+**Render port**:
+The narrow interface `plate-overview` publishes for a consumer to satisfy.
+It is two things: a **Plate facts** dict, and one method that reads one
+**Well**. It is not a reader interface — it carries render-time facts only.
+
+**Plate facts**:
+The plate-level dict pyphenix builds from `OperaPhenixReader.metadata`.
+`plate-overview` calls it `PlateFacts`.
+
+**Adapter**:
+`pyphenix._overview`. It builds the **Plate facts**, satisfies the **Render
+port**, and calls the renderer. It draws nothing.
+_Avoid_: renderer (that is the other package).
 
 **Plate overview**:
 A single diagnostic PNG showing a grid of downsampled **Well** thumbnails in
@@ -107,7 +125,13 @@ every **Well** in the run.
 - **Plate-wide contrast limits** are computed once per overview run and shared
   by every **Channel combo** PNG in that run.
 - The napari widget and the plate overview both consume the channel→colormap
-  mapping from the same shared module — they must not duplicate it.
+  mapping from the same shared module — they must not duplicate it. The
+  **Adapter** passes that mapping across the **Render port** as the
+  `channel_colors` fact, so `plate-overview` never guesses a Phenix color.
+- A **Well** reaches the renderer at full resolution. The renderer
+  downsamples it. An **Adapter** that resamples first shifts the
+  **Plate-wide contrast limits**, which is the divergence the split exists
+  to prevent.
 
 ## Example dialogue
 

@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The plate overview renderer moved out of pyphenix.** It now lives in
+  [plate-overview](https://github.com/ferrinm/plate-overview), a
+  vendor-neutral package, and pyphenix depends on release 0.1.0 of it.
+  `generate_plate_overview()` is a Phenix adapter over that renderer: it
+  builds the plate facts, it satisfies the render port with one method
+  that reads one well, and it calls in. No colormap construction, no
+  downsampling, no contrast computation, and no PNG composition is left
+  in this repository. ([#33])
+- The signature and the return value of `generate_plate_overview()` are
+  unchanged, and the rendered PNGs are pixel-identical to the ones the
+  old renderer produced. `tests/test_overview.py` pins that against
+  golden images under `tests/data/golden`. ([#33])
+- **Breaking:** the JSON sidecar no longer records `experiment_path`. It
+  records `source_name`, the basename of the same path. A sidecar pasted
+  into a public issue must not leak a filesystem layout, which is the
+  rule plate-overview applies to every consumer. The sidecar also gained
+  `plate_overview_version` beside the existing `pyphenix_version`. ([#33])
+- The napari widget opens the Browse dialog when a path field is empty,
+  instead of showing a "Please select..." warning. This covers the
+  experiment path, the metadata CSV path and the save path. A path typed
+  or pasted into the field is still used as before, and a cancelled
+  dialog leaves the field untouched. ([#34])
+
+### Internal
+
+- CI action bumps: `pyvista/setup-headless-display-action` 5.0 to 5.2, and
+  `hynek/build-and-inspect-python-package` 3.0.1 to 3.0.2. The installed
+  package is unaffected. ([#37])
+
+[#33]: https://github.com/ferrinm/PyPhenix/issues/33
+[#34]: https://github.com/ferrinm/PyPhenix/pull/34
+[#37]: https://github.com/ferrinm/PyPhenix/pull/37
+
 ## 0.6.0 — 2026-09-01
 
 ### Added
