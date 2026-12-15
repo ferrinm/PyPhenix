@@ -238,6 +238,35 @@ def test_wavelength_ome_cannot_carry_is_dropped_per_channel(tmp_path, emission):
     _assert_ome_xml_valid(written)
 
 
+@pytest.mark.parametrize("bad", [-1e-7, 0, 'n/a'])
+@pytest.mark.parametrize("attribute,survivor,set_bad", [
+    ('PhysicalSizeX', 'PhysicalSizeY', lambda m, v: m['pixel_size'].update(x=v)),
+    ('PhysicalSizeY', 'PhysicalSizeX', lambda m, v: m['pixel_size'].update(y=v)),
+    ('PhysicalSizeZ', 'PhysicalSizeX', lambda m, v: m.update(z_step=v)),
+    ('TimeIncrement', 'PhysicalSizeX', lambda m, v: m.update(time_increment=v)),
+])
+def test_pixels_value_ome_cannot_carry_is_dropped(
+    tmp_path, attribute, survivor, set_bad, bad
+):
+    """OME types PhysicalSizeX/Y/Z and TimeIncrement as PositiveFloat, the same
+    rule that governs the channel wavelengths. A malformed Index.xml can hand
+    the reader a zero, a negative or text that is not a number, and writing one
+    of those through invalidates the whole OME-XML -- at which point
+    Bio-Formats abandons the OME reader and the C/Z/T split is lost. Only the
+    attribute that cannot be represented goes.
+    """
+    metadata = _metadata(n_channels=2)
+    set_bad(metadata, bad)
+
+    data = np.zeros((2, 2, 4, 4, 4), dtype=np.uint16)
+    written = save_ome_tiff(data, metadata, tmp_path / "out")
+
+    attributes = _pixels(written)
+    assert attribute not in attributes
+    assert survivor in attributes
+    _assert_ome_xml_valid(written)
+
+
 def test_channel_colors_decode_to_the_viewer_colormap(tmp_path):
     """Without Channel/@Color a reader has nothing to colour by — OME has no
     other slot for it. Decoding with an independent OME reader checks both the
