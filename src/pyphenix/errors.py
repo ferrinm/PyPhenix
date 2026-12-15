@@ -1,5 +1,7 @@
 """Public warning and exception types for pyphenix."""
 
+import warnings
+
 
 class UnsupportedHarmonyVersionError(ValueError):
     """Raised when a Harmony XML file carries an unrecognised XML namespace.
@@ -22,3 +24,24 @@ class FFCCoverageWarning(UserWarning):
     The reader is silent only when ``ffc_profiles`` is empty (no FFC XML
     detected at all) or when every requested channel has a real profile.
     """
+
+
+class MissingImageWarning(UserWarning):
+    """Emitted when an experiment declares an image it has no file for.
+
+    An interrupted acquisition leaves gaps: the index XML lists an image,
+    but nothing wrote the TIFF. Those pixels read as zero, which is
+    indistinguishable from a genuinely black field. Emitted once per
+    :class:`~pyphenix.OperaPhenixReader`, the first time a read finds a gap,
+    so a long Z or T sweep over a broken **Well** does not warn per plane.
+    ``OperaPhenixReader.read_data`` counts every gap it found; the lazy path
+    reports the running total through ``get_cache_info()``.
+    """
+
+
+# This one says that the pixels the caller is about to look at are not the
+# pixels the instrument recorded, so it is worth repeating. Python's default
+# filter shows a warning once per (text, category, module, line), which would
+# silence the second **Load** of the same broken experiment in one napari
+# session -- exactly the case a user needs to be told about.
+warnings.simplefilter('always', MissingImageWarning)

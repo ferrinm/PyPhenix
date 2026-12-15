@@ -7,9 +7,22 @@
 - An OME-TIFF **Save** now writes `Channel/@Color`, so a reader that honours
   OME channel colours — napari-tiff, for one — restores the colormaps the
   viewer showed instead of falling back to greyscale. ([#30])
+- `pyphenix.MissingImageWarning`, emitted the first time a lazy read finds an
+  image the experiment declares but has no file for. Those pixels read as
+  zero, which is indistinguishable from a genuinely black field, so a
+  partial acquisition used to open silently and look complete. The eager
+  path already reported its gaps. ([#35])
 
 ### Changed
 
+- **Breaking: indexing a lazy array now follows numpy semantics.** Pass
+  `lazy_loading=True` to `read_data` and the array it returns answers a key
+  the way the equivalent numpy array would — the same shape, the same
+  dropped and added axes, the same array-or-scalar result, and the same
+  exception text when the key is invalid. Many keys return something
+  different from before, because the old behaviour was inconsistent rather
+  than documented. Code that worked around the old answers needs rechecking;
+  code that assumed numpy rules did not work before and does now. ([#35])
 - **The plate overview renderer moved out of pyphenix.** It now lives in
   [plate-overview](https://github.com/ferrinm/plate-overview), a
   vendor-neutral package, and pyphenix depends on release 0.1.0 of it.
@@ -37,6 +50,14 @@
 
 ### Fixed
 
+- A lazy read no longer reopens the same TIFF once per repeat. A key that
+  names an image more than once — `a[np.repeat(timepoints, 3)]`, or a fancy
+  index that revisits a timepoint — opened it once per occurrence whenever
+  the read was too wide for the cache to absorb, costing three times the
+  disk traffic on a long timelapse. ([#35])
+- Cache eviction no longer races. `popitem` could raise `KeyError` out of a
+  napari worker thread when concurrent reads emptied the cache between the
+  size check and the eviction. ([#35])
 - **An OME-TIFF Save opens correctly in Fiji again.** Harmony reports an
   emission wavelength of 0 for Brightfield. OME types that attribute as
   `PositiveFloat`, so the 0 made the whole OME-XML schema-invalid,
@@ -58,6 +79,7 @@
 [#30]: https://github.com/ferrinm/PyPhenix/pull/30
 [#33]: https://github.com/ferrinm/PyPhenix/issues/33
 [#34]: https://github.com/ferrinm/PyPhenix/pull/34
+[#35]: https://github.com/ferrinm/PyPhenix/pull/35
 [#37]: https://github.com/ferrinm/PyPhenix/pull/37
 
 ## 0.6.0 — 2026-09-01
