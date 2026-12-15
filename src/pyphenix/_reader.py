@@ -226,8 +226,10 @@ def parse_ffc_string(ffc_str: str) -> dict:
                             coeff_str = coeff_match.group(1)
                             profile_dict['Coefficients'] = ast.literal_eval(coeff_str)
                         except Exception as e:
-                            print(f"    ERROR parsing Coefficients: {e}")
-                            print(f"    Coefficients string: {coeff_match.group(1)[:200]}")
+                            warnings.warn(
+                                f"ERROR parsing Coefficients: {e}",
+                                stacklevel=2,
+                            )
                     else:
                         # Try alternate pattern - match until next key or end
                         coeff_match = re.search(r'Coefficients:\s*(\[\[[\d\s.,\-]+\]\])', profile_content, re.DOTALL)
@@ -236,7 +238,10 @@ def parse_ffc_string(ffc_str: str) -> dict:
                                 coeff_str = coeff_match.group(1)
                                 profile_dict['Coefficients'] = ast.literal_eval(coeff_str)
                             except Exception as e:
-                                print(f"    ERROR parsing Coefficients (alternate): {e}")
+                                warnings.warn(
+                                    f"ERROR parsing Coefficients (alternate): {e}",
+                                    stacklevel=2,
+                                )
                     
                     # Dims
                     dims_match = re.search(r'Dims:\s*(\[[^\]]+\])', profile_content)
@@ -874,7 +879,10 @@ class OperaPhenixReader:
                         self.structure_type = "export"
                         self.images_path = export_images
                         self.index_xml_path = export_index
-                        print(f"Detected directory format: {images_name}/{index_name}")
+                        if self.verbose:
+                            print(
+                                f"Detected directory format: {images_name}/{index_name}"
+                            )
                         return
 
         # Try archive format (images/ and separate index/ directory)
@@ -899,12 +907,19 @@ class OperaPhenixReader:
                 self.structure_type = "archive"
                 self.images_path = archive_images
                 self.index_xml_path = index_xmls[0]  # Use first XML found
-                print(f"Detected directory format: {archive_images.name}/ and {archive_index_dir.name}/")
-                print(f"  Using index file: {self.index_xml_path.name}")
+                if self.verbose:
+                    print(
+                        f"Detected directory format: {archive_images.name}/ "
+                        f"and {archive_index_dir.name}/"
+                    )
+                    print(f"  Using index file: {self.index_xml_path.name}")
                 return
 
         # Fallback: assume export format but warn
-        print("WARNING: Could not definitively detect format. Assuming export format.")
+        warnings.warn(
+            "Could not definitively detect format. Assuming export format.",
+            stacklevel=2,
+        )
         self.structure_type = "unknown"
         self.images_path = self.experiment_path / "Images"
         self.index_xml_path = self.images_path / "Index.xml"

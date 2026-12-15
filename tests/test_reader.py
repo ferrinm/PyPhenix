@@ -301,3 +301,36 @@ def test_construct_image_path_normalises_separators(url, expected):
     reader.structure_type = "export"
 
     assert reader._construct_image_path(url, 1, 1) == Path("/base/Images") / expected
+
+
+@pytest.mark.parametrize("layout", ["export", "archive"])
+@pytest.mark.parametrize("verbose", [False, True])
+def test_reader_directory_messages_follow_verbose(
+    mock_phenix_experiment, capsys, layout, verbose
+):
+    root = mock_phenix_experiment
+    if layout == "archive":
+        (root / "index").mkdir()
+        (root / "Images" / "Index.xml").rename(root / "index" / "metadata.xml")
+
+    reader = OperaPhenixReader(str(root), verbose=verbose)
+
+    assert reader.structure_type == layout
+    out = capsys.readouterr().out
+    if not verbose:
+        assert out == ""
+    elif layout == "archive":
+        assert "Detected directory format: Images/ and index/" in out
+        assert "Using index file: metadata.xml" in out
+    else:
+        assert "Detected directory format: Images/Index.xml" in out
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_reader_unknown_directory_warns_without_polluting_stdout(
+    tmp_path, capsys, verbose
+):
+    with pytest.warns(UserWarning, match="Could not definitively detect format"):
+        with pytest.raises(FileNotFoundError, match="Images directory not found"):
+            OperaPhenixReader(str(tmp_path), verbose=verbose)
+    assert capsys.readouterr().out == ""
