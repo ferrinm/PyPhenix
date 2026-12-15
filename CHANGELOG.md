@@ -75,12 +75,22 @@
 - CI action bumps: `pyvista/setup-headless-display-action` 5.0 to 5.2, and
   `hynek/build-and-inspect-python-package` 3.0.1 to 3.0.2. The installed
   package is unaffected. ([#37])
+- A new workflow, `rerun-dropped-jobs.yml`, re-runs a test run that lost a job
+  to the GitHub queue. About one run in five never got a runner for a
+  `macos-latest` job. That job held no runner, ran no step, and ended 15
+  minutes later as `cancelled`, which marked the whole run as `failure`. The
+  workflow re-runs the failed jobs only when every failure is such a dropped
+  job, so a real test failure still stays red. A cap of three attempts stops
+  a repeated drop from looping. The decision logic lives in
+  `.github/scripts/rerun_dropped_jobs.py` and `tests/test_ci_rerun.py` covers
+  it. The installed package is unaffected. ([#54])
 
 [#30]: https://github.com/ferrinm/PyPhenix/pull/30
 [#33]: https://github.com/ferrinm/PyPhenix/issues/33
 [#34]: https://github.com/ferrinm/PyPhenix/pull/34
 [#35]: https://github.com/ferrinm/PyPhenix/pull/35
 [#37]: https://github.com/ferrinm/PyPhenix/pull/37
+[#54]: https://github.com/ferrinm/PyPhenix/issues/54
 
 ## 0.6.0 — 2026-09-01
 

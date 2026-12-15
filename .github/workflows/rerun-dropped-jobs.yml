@@ -1,0 +1,61 @@
+# GitHub sometimes never assigns a runner to a queued job. The job holds no
+# runner, runs no step, and ends about 15 minutes after it enters the queue
+# with the conclusion `cancelled`. A cancelled job marks the whole run as
+# `failure`, so `main` reads red when every test that ran passed. See issue 54.
+#
+# This workflow re-runs the failed jobs, but only when every failure is such a
+# dropped job. A real test failure stays red.
+#
+# Two notes on how this works:
+#
+# 1. GitHub reads a `workflow_run` workflow from the default branch only. This
+#    file has no effect until it merges to `main`.
+# 2. The checkout below takes the default branch, not the code of the run that
+#    triggered this workflow. This job holds `actions: write`, so it must never
+#    run code from a pull request.
+name: rerun dropped jobs
+
+on:
+  workflow_run:
+    workflows: ["tests"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    name: Re-run jobs the queue dropped
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the jobs of the failed attempt
+        run: |
+          gh api \
+            "repos/${{ github.repository }}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" \
+            > jobs.json
+
+      - name: Decide whether the queue dropped a job
+        id: decide
+        run: |
+          python3 .github/scripts/rerun_dropped_jobs.py \
+            --jobs jobs.json \
+            --run-attempt "${RUN_ATTEMPT}"
+
+      - name: Re-run the failed jobs
+        if: steps.decide.outputs.rerun == 'true'
+        run: |
+          gh api --method POST \
+            "repos/${{ github.repository }}/actions/runs/${RUN_ID}/rerun-failed-jobs"
