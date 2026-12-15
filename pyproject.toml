@@ -34,14 +34,19 @@ dependencies = [
     "matplotlib",
     "tqdm",
     "tifffile",
+    # The plate overview renderer. pyphenix supplies the Phenix half:
+    # a facts dict and one method that reads one well.
+    "plate-overview>=0.1.0",
 ]
 
 [project.optional-dependencies]
 # Full GUI install: pip install 'pyphenix[napari]'
 napari = [
-    "napari[all]>=0.4.19",
+    "napari[all]>=0.5.0",
     "qtpy",
     "pandas",
+    # _widget.py reads napari.__version__ to pick the scale bar API.
+    "packaging",
 ]
 # Backwards-compatible alias
 all = ["pyphenix[napari]"]
@@ -55,6 +60,19 @@ dev = [
     "napari[qt]",
     "pandas",
     "Pillow",
+    # ome-types validates the written OME-XML against the 2016-06 schema in
+    # tests/test_save.py. It is a test-only dependency.
+    "ome-types[lxml]",
+    # test_render_matches_golden compares the rendered overview against
+    # tests/data/golden per pixel. Matplotlib rasterizes text differently
+    # between releases, so the test skips itself unless the version matches
+    # the one that wrote the goldens. Without this pin the test skips in
+    # every environment and the comparison never runs.
+    # The version lives in tests/data/golden/golden_meta.json. Change both
+    # together, and regenerate the goldens with tests/make_goldens.py.
+    # Matplotlib 3.11 needs Python 3.11, so Python 3.10 keeps 3.10.x and
+    # skips the comparison.
+    "matplotlib==3.11.1; python_version >= '3.11'",
 ]
 
 [project.entry-points."napari.manifest"]

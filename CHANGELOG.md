@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- An OME-TIFF **Save** now writes `Channel/@Color`, so a reader that honours
+  OME channel colours — napari-tiff, for one — restores the colormaps the
+  viewer showed instead of falling back to greyscale. ([#30])
+
+### Changed
+
+- **The plate overview renderer moved out of pyphenix.** It now lives in
+  [plate-overview](https://github.com/ferrinm/plate-overview), a
+  vendor-neutral package, and pyphenix depends on release 0.1.0 of it.
+  `generate_plate_overview()` is a Phenix adapter over that renderer: it
+  builds the plate facts, it satisfies the render port with one method
+  that reads one well, and it calls in. No colormap construction, no
+  downsampling, no contrast computation, and no PNG composition is left
+  in this repository. ([#33])
+- The signature and the return value of `generate_plate_overview()` are
+  unchanged, and the rendered PNGs are pixel-identical to the ones the
+  old renderer produced. `tests/test_overview.py` pins that against
+  golden images under `tests/data/golden`. ([#33])
+- **Breaking:** the JSON sidecar no longer records `experiment_path`. It
+  records `source_name`, the basename of the same path. A sidecar pasted
+  into a public issue must not leak a filesystem layout, which is the
+  rule plate-overview applies to every consumer. The sidecar also gained
+  `plate_overview_version` beside the existing `pyphenix_version`. ([#33])
+- The napari widget opens the Browse dialog when a path field is empty,
+  instead of showing a "Please select..." warning. This covers the
+  experiment path, the metadata CSV path and the save path. A path typed
+  or pasted into the field is still used as before, and a cancelled
+  dialog leaves the field untouched. ([#34])
+- An OME-TIFF **Save** is now compressed with zlib (deflate). The result is
+  lossless, and napari and Fiji both read it without `imagecodecs`. ([#30])
+
+### Fixed
+
+- **An OME-TIFF Save opens correctly in Fiji again.** Harmony reports an
+  emission wavelength of 0 for Brightfield. OME types that attribute as
+  `PositiveFloat`, so the 0 made the whole OME-XML schema-invalid,
+  Bio-Formats abandoned the OME reader, and a two-channel plus Brightfield
+  acquisition opened as one flat z-stack with the C/Z/T split lost. A value
+  OME cannot carry is now omitted, and only from the channel that reports
+  it — every real wavelength is still written. ([#30])
+- The same `PositiveFloat` rule now guards `PhysicalSizeX`, `PhysicalSizeY`,
+  `PhysicalSizeZ` and `TimeIncrement`. A zero was already dropped, but a
+  negative value from a malformed `Index.xml` reached the file and
+  invalidated it in exactly the way described above. ([#30])
+
+### Internal
+
+- CI action bumps: `pyvista/setup-headless-display-action` 5.0 to 5.2, and
+  `hynek/build-and-inspect-python-package` 3.0.1 to 3.0.2. The installed
+  package is unaffected. ([#37])
+
+[#30]: https://github.com/ferrinm/PyPhenix/pull/30
+[#33]: https://github.com/ferrinm/PyPhenix/issues/33
+[#34]: https://github.com/ferrinm/PyPhenix/pull/34
+[#37]: https://github.com/ferrinm/PyPhenix/pull/37
+
 ## 0.6.0 — 2026-09-01
 
 ### Added
