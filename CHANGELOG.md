@@ -22,7 +22,14 @@
   rule plate-overview applies to every consumer. The sidecar also gained
   `plate_overview_version` beside the existing `pyphenix_version`. ([#33])
 
+### Internal
+
+- CI action bumps: `pyvista/setup-headless-display-action` 5.0 to 5.2, and
+  `hynek/build-and-inspect-python-package` 3.0.1 to 3.0.2. The installed
+  package is unaffected. ([#37])
+
 [#33]: https://github.com/ferrinm/PyPhenix/issues/33
+[#37]: https://github.com/ferrinm/PyPhenix/pull/37
 
 ## 0.6.0 — 2026-09-01
 
