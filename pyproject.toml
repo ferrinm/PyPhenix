@@ -80,7 +80,7 @@ pyphenix = "pyphenix:napari.yaml"
 
 [project.urls]
 "Bug Tracker" = "https://github.com/ferrinm/pyphenix/issues"
-"Documentation" = "https://github.com/ferrinm/pyphenix#README.md"
+"Documentation" = "https://github.com/ferrinm/pyphenix/blob/main/docs/guide/README.md"
 "Source Code" = "https://github.com/ferrinm/pyphenix"
 "User Support" = "https://github.com/ferrinm/pyphenix/issues"
 

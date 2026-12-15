@@ -1,0 +1,48 @@
+# Keep the user guide true. Two checks, on every pull request:
+#
+# - Every relative Markdown link under docs/guide/ resolves to a file.
+# - Every fenced python block marked `runnable` executes without raising,
+#   against the synthetic plate that tests/test_overview.py builds.
+#
+# The checker is .github/scripts/check_guide.py. Run it locally with:
+#
+#     uv run python .github/scripts/check_guide.py
+name: docs
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-guide:
+    name: Check the user guide
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup python
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          activate-environment: "true"
+
+      # The base install plus pytest. The guide examples use the reader and
+      # the plate overview only, and the mock plate lives in the test suite.
+      # napari and Qt are deliberately absent: a guide example that needed
+      # them would not run on a user's headless server either.
+      - name: Install pyphenix
+        run: uv pip install -e . pytest
+
+      - name: Check the guide
+        run: python .github/scripts/check_guide.py
