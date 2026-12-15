@@ -1333,11 +1333,20 @@ class OperaPhenixReader:
                 orient_elem = entry.find('ns:OrientationMatrix', self.ns)
                 if orient_elem is not None:
                     # Parse string like "[[0.960371,0,0,-14.6],[0,-0.960371,0,4.4],[0,0,1.00,-0.033]]"
-                    import re
-                    import ast
+                    # re and ast are imported at module level. A local
+                    # import here would make every ast reference in this
+                    # function local, including the one below it.
                     matrix_str = orient_elem.text
                     matrix_list = ast.literal_eval(matrix_str)
                     return np.array(matrix_list)
+
+        # V5 records the matrix on each Image element instead. Without
+        # it, _read_images_stitched keeps the raw stage positions, so a
+        # V5 stitch comes out mis-scaled and not flipped in Y.
+        first_image = self.root.find('.//ns:Images/ns:Image', self.ns)
+        matrix_str = _text(first_image, 'ns:OrientationMatrix', self.ns)
+        if matrix_str:
+            return np.array(ast.literal_eval(matrix_str))
         return None
     
     def _parse_metadata(self) -> PhenixMetadata:
@@ -1455,7 +1464,7 @@ class OperaPhenixReader:
         planes = set()
         channel_ids = set()
         z_positions = set()
-        image_channel_names = {}
+        image_channel_records = {}
 
         for img in images:
             timepoints.add(int(img.find('ns:TimepointID', self.ns).text))
@@ -1463,24 +1472,40 @@ class OperaPhenixReader:
             planes.add(int(img.find('ns:PlaneID', self.ns).text))
             ch_id = int(img.find('ns:ChannelID', self.ns).text)
             channel_ids.add(ch_id)
-            if ch_id not in image_channel_names:
-                img_ch_name = _text(img, 'ns:ChannelName', self.ns)
-                if img_ch_name:
-                    image_channel_names[ch_id] = img_ch_name
+            if ch_id not in image_channel_records:
+                image_channel_records[ch_id] = _channel_record(
+                    name=_text(img, 'ns:ChannelName', self.ns),
+                    excitation=_text(
+                        img, 'ns:MainExcitationWavelength', self.ns
+                    ),
+                    emission=_text(
+                        img, 'ns:MainEmissionWavelength', self.ns
+                    ),
+                    exposure=_text(img, 'ns:ExposureTime', self.ns),
+                    objective_mag=_text(
+                        img, 'ns:ObjectiveMagnification', self.ns
+                    ),
+                    objective_na=_text(img, 'ns:ObjectiveNA', self.ns),
+                )
             z_pos = float(img.find('ns:PositionZ', self.ns).text)
             z_positions.add(z_pos)
 
-        # V5 names its channels on the Image elements, one set per image,
-        # because its Maps entries carry a flat-field profile and nothing
-        # else. Name every channel the images declare that the Maps
-        # section did not, so that channels covers channel_ids for every
-        # Harmony version and no caller has to join the two itself.
+        # V5 describes its channels on the Image elements, one set per
+        # image, because its Maps entries describe none. Every V5 export
+        # checked records the name, both wavelengths, the exposure and
+        # the objective there. Fill in every channel the images declare
+        # that the Maps section did not, so that channels covers
+        # channel_ids for every Harmony version and no caller has to
+        # join the two itself.
         for ch_id in sorted(channel_ids):
             if ch_id in channels:
                 continue
-            channels[ch_id] = _channel_record(
-                name=image_channel_names.get(ch_id) or f"Channel {ch_id}"
-            )
+            record = image_channel_records.get(ch_id)
+            if record is None:
+                record = _channel_record(name=None)
+            if not record['name']:
+                record['name'] = f"Channel {ch_id}"
+            channels[ch_id] = record
 
         # Calculate Z step
         z_step = None

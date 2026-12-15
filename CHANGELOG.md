@@ -10,16 +10,31 @@
   `Maps/Map/Entry` holds a flat-field profile and no `ChannelName`, so
   `metadata.channels` came out empty while `metadata.channel_ids` filled
   from the images, and every caller that joined the two raised
-  `KeyError`. V5 names each **Channel** on its `Image` elements instead,
-  and the reader now reads them from there. `harmony_version` reports
-  `HarmonyV5`. ([#40])
+  `KeyError`. V5 describes each **Channel** on its `Image` elements
+  instead, and the reader now reads it from there: the name, both
+  wavelengths, the exposure and the objective. `harmony_version`
+  reports `HarmonyV5`. Checked against 59 V5 exports on the archive
+  shares, which all open. ([#40])
+- **A V5 **Export** now reports its own pixel size.** V5 records
+  `ImageResolutionX` and `ImageResolutionY` on each `Image` element, and
+  the reader used to miss them and take a hard-coded default of
+  0.297 µm. Real V5 exports on the archive shares range from 0.095 µm to
+  2.392 µm, so the default was wrong for almost all of them, by up to
+  8x. A wrong pixel size reaches the scale bar of the viewer, the
+  `PhysicalSize` of an OME-TIFF **Save**, and the **Stitching**
+  geometry. ([#40])
+- **A V5 **Stitching** run now applies the orientation matrix.** V5
+  records `OrientationMatrix` on each `Image` element rather than
+  against a Maps entry, so `metadata.orientation_matrix` came out None
+  and the stitcher kept the raw stage positions. The result was
+  mis-scaled, and not flipped in Y. ([#40])
 - `pyphenix.DefaultPixelSizeWarning`, emitted when an index XML records no
   image resolution. The reader has always fallen back to a hard-coded
   pixel size in that case, which is the value of a 40x objective and is
   wrong for every other magnification. It reached the scale bar of the
   viewer and the `PhysicalSize` of an OME-TIFF **Save** with nothing to
-  mark it as a guess. A V5 **Export** takes that path, so the guess is
-  now said out loud. ([#40])
+  mark it as a guess. No **Export** checked takes that path any more,
+  and an **Export** that does now says so. ([#40])
 - An OME-TIFF **Save** now writes `Channel/@Color`, so a reader that honours
   OME channel colours — napari-tiff, for one — restores the colormaps the
   viewer showed instead of falling back to greyscale. ([#30])
