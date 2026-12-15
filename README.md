@@ -9,119 +9,36 @@
 [![npe2](https://img.shields.io/badge/plugin-npe2-blue?link=https://napari.org/stable/plugins/index.html)](https://napari.org/stable/plugins/index.html)
 [![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-purple.json)](https://github.com/copier-org/copier)
 
-A data loader and widget to visualize high-dimensional data collected on the Opera Phenix
-
-----------------------------------
-
-This [napari] plugin was generated with [copier] using the [napari-plugin-template] (None).
-
-<!--
-Don't miss the full getting started guide to set up your new package:
-https://github.com/napari/napari-plugin-template#getting-started
-
-and review the napari docs for plugin developers:
-https://napari.org/stable/plugins/index.html
--->
+A reader and a napari widget for high-content microscopy data. pyphenix
+reads data acquired on the Revvity Opera Phenix and processed by its
+Harmony software. Use the reader in a script, on a server, or in a
+pipeline. Use the widget to look at a plate without writing Python.
 
 ## Installation
 
-### Using `napari`'s graphical plugin manager
-Users can entirely avoid using a command prompt by using the package manager
-built in to the bundled napari app.
-
-Follow the [installation
-instructions](https://napari.org/stable/tutorials/fundamentals/installation_bundle_conda.html)
-to download and install the correct version of the bundled napari app for your
-operating systems (MacOS, Windows, or Linux).
-
-Then following the [instructions for installing
-plugins](https://napari.org/stable/plugins/start_using_plugins/finding_and_installing_plugins.html#installing-plugins-with-napari),
-search for `PyPhenix` in the Plugin Manager search bar and click "Install".
-
-### Using Python package installer (`pip`)
-#### Reader only (no GUI, no napari required)
-
-If you only need the `OperaPhenixReader` — for example on a server or in a
-headless analysis pipeline — install the base package:
-
 ```
-pip install pyphenix
+pip install pyphenix             # the reader only
+pip install "pyphenix[napari]"   # the reader and the napari widget
 ```
 
-This installs only `numpy` and `Pillow`. napari, Qt, and pandas are **not**
-required and will **not** be installed.
+To install without a command prompt, use the plugin manager inside the
+bundled napari app. The [installation page](docs/guide/installation.md)
+covers every route, including the development version.
 
-```python
-from pyphenix import OperaPhenixReader
+## Start here
 
-reader = OperaPhenixReader("/path/to/experiment")
-data, metadata = reader.read_data(row="D", column=4)
-```
+The [user guide](docs/guide/README.md) is written for an Opera Phenix user.
 
-#### Plate overview images (no napari required)
-
-`generate_plate_overview()` produces one diagnostic PNG per channel combo
-(plus a JSON provenance sidecar) showing a downsampled thumbnail of every
-well in the plate. Plate-wide contrast is computed once per channel so wells
-are visually comparable.
-
-```python
-from pyphenix import generate_plate_overview
-
-generate_plate_overview(
-    experiment_path="/path/to/experiment",
-    output_dir="/path/to/overviews",
-    # Optional overrides — all have sensible defaults:
-    field=None,        # 'stitched', an int field index, or None (first field)
-    channels=None,     # subset of channel IDs, or None (all acquired)
-    timepoint=None,    # int, or None (first timepoint)
-    z_slices=None,     # int / list / None (all Z planes, max-projected)
-    well_px=300,       # per-well render size on the longest side
-    apply_ffc=True,
-)
-```
-
-For N selected channels the call writes `2**N − 1` PNGs (singletons +
-every merge subset) and a single `*_overview.json` sidecar capturing the
-input parameters, plate-wide contrast limits, channel→colormap assignments,
-and the pyphenix and plate-overview versions.
-
-The drawing is done by
-[plate-overview](https://github.com/ferrinm/plate-overview), a
-vendor-neutral package. pyphenix supplies the Phenix half: the plate
-facts and one method that reads one well. Use plate-overview directly to
-render the same montage from another acquisition format.
-
-#### Full GUI install (napari widget)
-
-To use the interactive napari widget, install with the `napari` extra:
-
-```
-pip install "pyphenix[napari]"
-```
-
-This additionally installs `napari`, `qtpy`, and `pandas`.
-
-```python
-from pyphenix import launch_viewer
-
-viewer, widget = launch_viewer("/path/to/experiment")
-```
-
-Alternatively, if napari is already installed in your environment, the base
-install is sufficient — pyphenix will detect napari at import time and make
-the widget available automatically:
-
-```
-pip install pyphenix
-```
-
-#### Latest development version
-
-```
-pip install git+https://github.com/ferrinm/pyphenix.git
-```
-
+1. [Install pyphenix](docs/guide/installation.md)
+2. [Prepare your data](docs/guide/prepare-your-data.md)
+3. [The napari widget](docs/guide/napari-widget.md)
+4. [Scripting](docs/guide/scripting.md)
+5. [The plate overview](docs/guide/plate-overview.md)
+6. [Flat-field correction](docs/guide/flat-field-correction.md)
+7. [Save your data](docs/guide/saving-data.md)
+8. [Run pyphenix headless](docs/guide/headless.md)
+9. [Troubleshooting](docs/guide/troubleshooting.md)
+10. [Downstream tools](docs/guide/downstream-tools.md)
 
 ## Public API
 
@@ -156,7 +73,7 @@ Both `apply_ffc` and `ffc_correction_images` emit `FFCCoverageWarning` once
 per call when at least one requested channel lacks a real profile and
 `ffc_profiles` is non-empty.
 
-### Contributing
+## Contributing
 
 Contributions are very welcome. Tests can be run with [tox], please ensure
 the coverage at least stays the same before you submit a pull request.
@@ -170,20 +87,6 @@ Distributed under the terms of the [GNU GPL v3.0] license,
 
 If you encounter any problems, please [file an issue] along with a detailed description.
 
-[napari]: https://github.com/napari/napari
-[copier]: https://copier.readthedocs.io/en/stable/
-[@napari]: https://github.com/napari
-[MIT]: http://opensource.org/licenses/MIT
-[BSD-3]: http://opensource.org/licenses/BSD-3-Clause
 [GNU GPL v3.0]: http://www.gnu.org/licenses/gpl-3.0.txt
-[GNU LGPL v3.0]: http://www.gnu.org/licenses/lgpl-3.0.txt
-[Apache Software License 2.0]: http://www.apache.org/licenses/LICENSE-2.0
-[Mozilla Public License 2.0]: https://www.mozilla.org/media/MPL/2.0/index.txt
-[napari-plugin-template]: https://github.com/napari/napari-plugin-template
-
 [file an issue]: https://github.com/ferrinm/pyphenix/issues
-
-[napari]: https://github.com/napari/napari
 [tox]: https://tox.readthedocs.io/en/latest/
-[pip]: https://pypi.org/project/pip/
-[PyPI]: https://pypi.org/

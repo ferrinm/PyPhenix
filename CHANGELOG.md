@@ -4,6 +4,21 @@
 
 ### Added
 
+- **A user guide, at `docs/guide/`.** Ten pages written for an Opera
+  Phenix user rather than for a developer: install, data preparation, a
+  tour of every widget panel with a picture of each, scripting, the
+  plate overview, flat-field correction, saving, headless use,
+  troubleshooting, and downstream napari plugins. Plain Markdown, no
+  site generator. ([#42], [#43], [#44], [#45], [#46], [#47], [#48],
+  [#49], [#50], [#51])
+- **A CI check that keeps the guide true.** `.github/scripts/check_guide.py`
+  confirms that every relative link in the guide resolves to a file, and
+  runs every fenced `python` block marked `runnable` against the
+  synthetic **Plate** the test suite builds. A guide example that stops
+  working now fails a pull request instead of going stale in silence.
+  ([#42])
+- `tests/make_guide_screenshots.py`, which regenerates the widget
+  pictures in the guide. ([#45])
 - **Harmony V5 exports are now readable.** Three things stopped them. V5
   names its index `Images/Index.idx.xml` and the reader looked only for
   `Index.xml`. The V5 namespace was not in the supported table. A V5
@@ -46,6 +61,12 @@
 
 ### Changed
 
+- **The README is now a landing page.** The long install prose and the
+  `generate_plate_overview()` parameter block moved into the guide, which
+  covers both in more depth. The README keeps the badges, a
+  shortest-path install, a link to each guide page, and the Public API
+  section, which is unchanged. The duplicate link definitions at the
+  bottom of the file are gone. ([#52])
 - **Breaking: indexing a lazy array now follows numpy semantics.** Pass
   `lazy_loading=True` to `read_data` and the array it returns answers a key
   the way the equivalent numpy array would — the same shape, the same
@@ -127,6 +148,17 @@
 [#35]: https://github.com/ferrinm/PyPhenix/pull/35
 [#37]: https://github.com/ferrinm/PyPhenix/pull/37
 [#40]: https://github.com/ferrinm/PyPhenix/issues/40
+[#42]: https://github.com/ferrinm/PyPhenix/issues/42
+[#43]: https://github.com/ferrinm/PyPhenix/issues/43
+[#44]: https://github.com/ferrinm/PyPhenix/issues/44
+[#45]: https://github.com/ferrinm/PyPhenix/issues/45
+[#46]: https://github.com/ferrinm/PyPhenix/issues/46
+[#47]: https://github.com/ferrinm/PyPhenix/issues/47
+[#48]: https://github.com/ferrinm/PyPhenix/issues/48
+[#49]: https://github.com/ferrinm/PyPhenix/issues/49
+[#50]: https://github.com/ferrinm/PyPhenix/issues/50
+[#51]: https://github.com/ferrinm/PyPhenix/issues/51
+[#52]: https://github.com/ferrinm/PyPhenix/issues/52
 [#54]: https://github.com/ferrinm/PyPhenix/issues/54
 
 ## 0.6.0 — 2026-09-01
