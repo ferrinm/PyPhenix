@@ -1,0 +1,104 @@
+# GitHub sometimes never assigns a runner to a queued job. The job holds no
+# runner, runs no step, and ends about 15 minutes after it enters the queue
+# with the conclusion `cancelled`. A cancelled job marks the whole run as
+# `failure`, so `main` reads red when every test that ran passed. See issue 54.
+#
+# This workflow re-runs the failed jobs, but only when every failure is such a
+# dropped job. A real test failure stays red.
+#
+# Four notes on how this works:
+#
+# 1. GitHub reads a `workflow_run` workflow from the default branch only. This
+#    file has no effect until it merges to `main`.
+# 2. The checkout takes the default branch, not the code of the run that
+#    triggered this workflow. This job holds `actions: write`, so it must never
+#    run code from a pull request.
+# 3. `workflows:` below matches the `name:` of `test_and_deploy.yml`, not its
+#    filename. If that name changes, change it here too.
+# 4. `test_and_deploy.yml` cancels an in-progress run when a newer run starts
+#    on the same ref. A re-run of a superseded run would join that group and
+#    kill the newer run, so this workflow skips a run that a newer one
+#    replaced.
+name: rerun dropped jobs
+
+on:
+  workflow_run:
+    workflows: ["tests"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    name: Re-run jobs the queue dropped
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Read the jobs of the failed attempt
+        run: |
+          gh api \
+            "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" \
+            > jobs.json
+
+      - name: Decide whether the queue dropped a job
+        id: decide
+        run: |
+          python3 .github/scripts/rerun_dropped_jobs.py \
+            --jobs jobs.json \
+            --run-attempt "${RUN_ATTEMPT}"
+
+      - name: Check whether a newer run replaced this one
+        id: supersede
+        run: |
+          newest=$(gh api -X GET \
+            "repos/${REPO}/actions/workflows/test_and_deploy.yml/runs" \
+            -f branch="${BRANCH}" -f per_page=1 \
+            --jq '.workflow_runs[0].id // ""')
+          if [ "${newest}" = "${RUN_ID}" ]; then
+            echo "superseded=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "superseded=true" >> "${GITHUB_OUTPUT}"
+            echo "Run ${newest} replaced run ${RUN_ID}. No re-run."
+          fi
+
+      - name: Re-run the failed jobs
+        if: >-
+          steps.decide.outputs.rerun == 'true' &&
+          steps.supersede.outputs.superseded == 'false'
+        run: |
+          # `rerun-failed-jobs` is the cheap path, because it starts only the
+          # jobs that did not succeed. A dropped job ends as `cancelled`, not
+          # as `failure`, so fall back to a full re-run if the cheap path is
+          # refused or starts no new attempt.
+          if gh api --method POST \
+              "repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs"; then
+            sleep 20
+            after=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}" \
+              --jq '.run_attempt')
+            if [ "${after}" = "${RUN_ATTEMPT}" ]; then
+              echo "No new attempt started. Re-running the whole run."
+              gh api --method POST \
+                "repos/${REPO}/actions/runs/${RUN_ID}/rerun"
+            fi
+          else
+            echo "rerun-failed-jobs was refused. Re-running the whole run."
+            gh api --method POST "repos/${REPO}/actions/runs/${RUN_ID}/rerun"
+          fi

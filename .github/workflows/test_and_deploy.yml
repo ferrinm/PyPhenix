@@ -1,5 +1,10 @@
 # This workflows will upload a Python Package using Twine when a release is created
 # For more information see: https://help.github.com/en/actions/language-and-framework-guides/using-python-with-github-actions#publishing-to-package-registries
+#
+# Do not rename this workflow on its own. `rerun-dropped-jobs.yml` selects it
+# by the `name:` below, not by the filename. That workflow re-runs a job the
+# GitHub queue drops before a runner starts it. See issue 54. If you change
+# the name here, change `workflows:` there in the same commit.
 name: tests
 
 on:
