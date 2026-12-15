@@ -12,12 +12,12 @@
   zero, which is indistinguishable from a genuinely black field, so a
   partial acquisition used to open silently and look complete. The eager
   path already reported its gaps. ([#35])
-- `pyphenix.PhenixFormatWarning`, raised when the reader works from a guess
-  instead of from the data. Two cases raise it: a directory that matches
-  neither the **Export** nor the **Archive** layout, and an **FFC**
-  `Coefficients` array the parser cannot read. Both used to print to
-  stdout. A caller can filter the category to opt out of either report
-  without silencing every other warning. ([#38])
+- `pyphenix.PhenixFormatWarning`, emitted when the reader works from a
+  guess instead of from the data. Two cases emit it: a directory that is
+  neither an **Export** nor an **Archive**, and an **FFC** `Coefficients`
+  array the parser cannot read. Both used to print to stdout. A caller can
+  filter the category to opt out of either report without silencing every
+  other warning. ([#38])
 
 ### Changed
 
@@ -56,6 +56,13 @@
 
 ### Fixed
 
+- **`OperaPhenixReader(path, verbose=False)` now writes nothing to stdout.**
+  Directory-format detection printed on every branch and read no flag, so a
+  tool that built the reader and then wrote JSON to stdout got those lines
+  in front of its own output. The caller's `json.load` failed at character
+  0, and a conversion that already copied the pixels was marked failed.
+  The informational lines are now gated on the flag, and the two real
+  diagnostics go to stderr as `PhenixFormatWarning`. ([#38])
 - A lazy read no longer reopens the same TIFF once per repeat. A key that
   names an image more than once — `a[np.repeat(timepoints, 3)]`, or a fancy
   index that revisits a timepoint — opened it once per occurrence whenever

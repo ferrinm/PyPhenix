@@ -2,7 +2,6 @@
 apply_ffc(dtype=...), and FFCCoverageWarning."""
 
 import warnings
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -309,11 +308,7 @@ def test_malformed_coefficients_write_nothing_to_stdout(ffc_str, capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_malformed_coefficients_warning_names_the_caller():
-    """``stacklevel`` aims the warning at the line that called the
-    parser. ``parse_ffc_string`` is one frame shallower than
-    ``_detect_structure``, so it needs its own value."""
-    with pytest.warns(PhenixFormatWarning) as caught:
-        parse_ffc_string(MALFORMED_COEFFICIENTS["primary"])
-
-    assert Path(caught[0].filename) == Path(__file__)
+# The matching caller-naming test lives in tests/test_reader.py. Shipped
+# code reaches this parser only through OperaPhenixReader.__init__, so the
+# frame count is only meaningful from there. A direct call like the two
+# tests above takes a shorter path and proves nothing about stacklevel.

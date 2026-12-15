@@ -130,6 +130,21 @@ class FFCProfile:
 
         return correction
 
+# The parser reads the Coefficients array with two regexes, and either
+# one can match text that ast.literal_eval rejects. Both failures report
+# the same thing, so they share one message. The exception alone names no
+# plate, no channel and no input, so the text that failed goes with it.
+_UNREADABLE_COEFFICIENTS = (
+    "Could not read the FFC Coefficients array{pattern}: {error}. The "
+    "profile corrects nothing. Coefficients string: {text}"
+)
+
+# Frames from the warn call to the line a user wrote:
+# parse_ffc_string -> _load_ffc_profiles -> OperaPhenixReader.__init__
+# -> caller. That is the only path shipped code takes to this parser.
+_COEFFICIENTS_STACKLEVEL = 4
+
+
 def parse_ffc_string(ffc_str: str) -> dict:
     """
     Parse the FFC profile string format.
@@ -232,17 +247,14 @@ def parse_ffc_string(ffc_str: str) -> dict:
                             coeff_str = coeff_match.group(1)
                             profile_dict['Coefficients'] = ast.literal_eval(coeff_str)
                         except Exception as e:
-                            # The exception alone names no plate, no
-                            # channel and no input, so the text that
-                            # failed goes into the message with it.
                             warnings.warn(
-                                f"Could not read the FFC Coefficients "
-                                f"array: {e}. The profile corrects "
-                                f"nothing. Coefficients string: "
-                                f"{coeff_match.group(1)[:200]}",
+                                _UNREADABLE_COEFFICIENTS.format(
+                                    pattern="",
+                                    error=e,
+                                    text=coeff_str[:200],
+                                ),
                                 PhenixFormatWarning,
-                                # parse_ffc_string -> caller.
-                                stacklevel=2,
+                                stacklevel=_COEFFICIENTS_STACKLEVEL,
                             )
                     else:
                         # Try alternate pattern - match until next key or end
@@ -253,15 +265,14 @@ def parse_ffc_string(ffc_str: str) -> dict:
                                 profile_dict['Coefficients'] = ast.literal_eval(coeff_str)
                             except Exception as e:
                                 warnings.warn(
-                                    f"Could not read the FFC "
-                                    f"Coefficients array with the "
-                                    f"alternate pattern: {e}. The "
-                                    f"profile corrects nothing. "
-                                    f"Coefficients string: "
-                                    f"{coeff_match.group(1)[:200]}",
+                                    _UNREADABLE_COEFFICIENTS.format(
+                                        pattern=" with the alternate "
+                                                "pattern",
+                                        error=e,
+                                        text=coeff_str[:200],
+                                    ),
                                     PhenixFormatWarning,
-                                    # parse_ffc_string -> caller.
-                                    stacklevel=2,
+                                    stacklevel=_COEFFICIENTS_STACKLEVEL,
                                 )
                     
                     # Dims
@@ -1208,9 +1219,10 @@ class OperaPhenixReader:
         # caller that asked for verbose=False writes its own output to
         # stdout, and a banner in front of that output corrupts it.
         warnings.warn(
-            f"Could not detect the layout of {self.experiment_path}: it "
-            f"matches neither an export (Images/Index.xml) nor an archive "
-            f"(images/ and index/). Assuming export.",
+            f"Could not detect the directory format of "
+            f"{self.experiment_path}: it matches neither export "
+            f"(Images/Index.xml) nor archive (images/ and index/). "
+            f"Assuming export format.",
             PhenixFormatWarning,
             # _detect_structure -> __init__ -> caller.
             stacklevel=3,

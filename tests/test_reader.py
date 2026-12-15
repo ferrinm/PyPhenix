@@ -849,10 +849,10 @@ def test_lazy_array_treats_the_last_two_axes_as_the_image(tmp_path, shape, key):
 # there, and a banner in front of that output corrupts it. See issue #38.
 # ---------------------------------------------------------------------------
 
-def _as_archive_layout(root):
-    """Rearrange an export-layout mock into the archive layout.
+def _as_archive_format(root):
+    """Rearrange an export-format mock into the archive format.
 
-    The archive layout keeps the images in one directory and the index
+    The archive format keeps the images in one directory and the index
     XML in a separate ``index/`` directory, under any file name.
     """
     index_dir = root / "index"
@@ -861,43 +861,43 @@ def _as_archive_layout(root):
     return root
 
 
-@pytest.mark.parametrize("layout", ["export", "archive"])
+@pytest.mark.parametrize("fmt", ["export", "archive"])
 def test_reader_writes_nothing_to_stdout_when_not_verbose(
-    mock_phenix_experiment, capsys, layout
+    mock_phenix_experiment, capsys, fmt
 ):
     """A caller that writes JSON to stdout needs a silent constructor.
     A format-detection line in front of that JSON makes the caller's
     ``json.load`` fail at character 0 -- after a conversion already
     copied the pixels."""
     root = mock_phenix_experiment
-    if layout == "archive":
-        root = _as_archive_layout(root)
+    if fmt == "archive":
+        root = _as_archive_format(root)
 
     reader = OperaPhenixReader(str(root), verbose=False)
 
-    assert reader.structure_type == layout
+    assert reader.structure_type == fmt
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.parametrize("layout", ["export", "archive"])
-def test_reader_still_names_the_detected_layout_when_verbose(
-    mock_phenix_experiment, capsys, layout
+@pytest.mark.parametrize("fmt", ["export", "archive"])
+def test_reader_still_names_the_detected_format_when_verbose(
+    mock_phenix_experiment, capsys, fmt
 ):
     """Silencing the default must not remove the diagnostic. A user who
-    asks for verbose output still gets the layout the detector chose.
+    asks for verbose output still gets the format the detector chose.
 
     The directory names are compared in lower case on purpose. The
     detector probes ``images`` before ``Images``, so a case-insensitive
     filesystem reports the lower-case spelling for a directory created
     as ``Images``. An exact-case assertion passes on Linux only."""
     root = mock_phenix_experiment
-    if layout == "archive":
-        root = _as_archive_layout(root)
+    if fmt == "archive":
+        root = _as_archive_format(root)
 
     OperaPhenixReader(str(root), verbose=True)
 
     out = capsys.readouterr().out.lower()
-    if layout == "archive":
+    if fmt == "archive":
         assert "detected directory format: images/ and index/" in out
         assert "using index file: metadata.xml" in out
     else:
@@ -905,7 +905,7 @@ def test_reader_still_names_the_detected_layout_when_verbose(
 
 
 @pytest.mark.parametrize("verbose", [False, True])
-def test_reader_warns_instead_of_printing_for_an_unknown_layout(
+def test_reader_warns_instead_of_printing_for_an_unknown_format(
     tmp_path, capsys, verbose
 ):
     """A directory the detector cannot classify is a real problem, and
@@ -921,7 +921,7 @@ def test_reader_warns_instead_of_printing_for_an_unknown_layout(
     assert capsys.readouterr().out == ""
 
 
-def test_unknown_layout_warning_names_the_caller(tmp_path):
+def test_unknown_format_warning_names_the_caller(tmp_path):
     """``stacklevel`` aims the warning at the line that built the reader.
     A warning filed against a line inside ``_reader.py`` names no caller
     and tells a user nothing they can act on."""
@@ -957,7 +957,7 @@ def test_phenix_format_warning_is_not_deduplicated(tmp_path):
         text=True,
     )
 
-    assert done.stderr.count("Could not detect the layout") == 2, done.stderr
+    assert done.stderr.count("Could not detect the directory") == 2, done.stderr
     assert done.stdout == ""
 
 
@@ -989,3 +989,29 @@ def test_phenix_format_warning_is_a_narrow_filterable_category():
     assert issubclass(PhenixFormatWarning, UserWarning)
     assert PhenixFormatWarning is not UserWarning
     assert "PhenixFormatWarning" in pyphenix.__all__
+
+
+def test_unreadable_coefficients_warning_names_the_caller(
+    mock_phenix_experiment, capsys
+):
+    """Shipped code reaches the FFC parser only through this
+    constructor, so that is the path the frame count must come out right
+    on. It counts one frame more than the directory-format warning,
+    because the parser sits under ``_load_ffc_profiles`` and the format
+    detector does not."""
+    ffc_dir = mock_phenix_experiment / "FFC_Profile"
+    ffc_dir.mkdir()
+    (ffc_dir / "FFC_Profile_1.xml").write_text(
+        "<EvaluationInputData><Map><Entry ChannelID='1'>"
+        "<FlatfieldProfile>{Background: {Character: NonFlat, "
+        "Mean: 100.0, Profile: {Type: Polynomial, "
+        "Coefficients: [[1,,2]], Dims: [2, 2]}}}</FlatfieldProfile>"
+        "</Entry></Map></EvaluationInputData>"
+    )
+
+    with pytest.warns(PhenixFormatWarning) as caught:
+        OperaPhenixReader(str(mock_phenix_experiment), verbose=False)
+
+    reported = [w for w in caught if "Coefficients" in str(w.message)]
+    assert [Path(w.filename) for w in reported] == [Path(__file__)]
+    assert capsys.readouterr().out == ""

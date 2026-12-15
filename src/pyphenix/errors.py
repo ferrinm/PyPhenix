@@ -42,7 +42,7 @@ class MissingImageWarning(UserWarning):
 class PhenixFormatWarning(UserWarning):
     """Emitted when pyphenix cannot make sense of an input it must read.
 
-    Two cases raise it, and both leave the reader working from a guess
+    Two cases emit it, and both leave the reader working from a guess
     rather than from the data:
 
     - :class:`~pyphenix.OperaPhenixReader` cannot classify a directory as
@@ -56,10 +56,11 @@ class PhenixFormatWarning(UserWarning):
     """
 
 
-# Both of these say that the pixels or the correction the caller is about
-# to use are not what the instrument recorded, so they are worth repeating.
-# Python's default filter shows a warning once per (text, category, module,
-# line), which would silence the second **Load** of the same experiment in
-# one napari session -- exactly the case a user needs to be told about.
+# Both of these say that what the caller is about to look at is not what
+# the instrument recorded: missing pixels in one case, and a guess about
+# the input in the other. So they are worth repeating. Python's default
+# filter shows a warning once per (text, category, module, line), which
+# would silence the second **Load** of the same experiment in one napari
+# session -- exactly the case a user needs to be told about.
 warnings.simplefilter('always', MissingImageWarning)
 warnings.simplefilter('always', PhenixFormatWarning)
