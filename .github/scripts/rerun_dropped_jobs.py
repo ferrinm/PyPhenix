@@ -23,15 +23,6 @@ MAX_ATTEMPTS = 3
 _PASSING_CONCLUSIONS = frozenset({"success", "skipped", "neutral", None})
 
 
-def failing_jobs(jobs):
-    """Return the jobs whose conclusion makes the run fail."""
-    return [
-        job
-        for job in jobs
-        if job.get("conclusion") not in _PASSING_CONCLUSIONS
-    ]
-
-
 def is_dropped(job):
     """Return True if the queue dropped this job before a runner started it."""
     return (
@@ -41,31 +32,43 @@ def is_dropped(job):
     )
 
 
-def should_rerun(jobs, run_attempt, max_attempts=MAX_ATTEMPTS):
+def partition_failures(jobs):
+    """Split the failing jobs in two.
+
+    Return the dropped jobs and the real failures, in that order.
+    """
+    dropped = []
+    real_failures = []
+    for job in jobs:
+        if job.get("conclusion") in _PASSING_CONCLUSIONS:
+            continue
+        if is_dropped(job):
+            dropped.append(job)
+        else:
+            real_failures.append(job)
+    return dropped, real_failures
+
+
+def should_rerun(jobs, run_attempt):
     """Return True if every failure in `jobs` is a dropped job.
 
     The cap on `run_attempt` stops a repeated drop from looping for ever.
     """
-    if run_attempt >= max_attempts:
+    if run_attempt >= MAX_ATTEMPTS:
         return False
-    failures = failing_jobs(jobs)
-    if not failures:
-        return False
-    return all(is_dropped(job) for job in failures)
+    dropped, real_failures = partition_failures(jobs)
+    return bool(dropped) and not real_failures
 
 
 def _read_jobs(path):
-    """Read the jobs list from a GitHub jobs API response on disk.
+    """Read a response of the GitHub jobs API from disk.
 
     Return the jobs and the count the API says the run has. The caller
     compares the two, because one page can hold fewer jobs than the run has.
     """
     with open(path, encoding="utf-8") as handle:
         payload = json.load(handle)
-    if isinstance(payload, dict):
-        jobs = payload.get("jobs", [])
-        return jobs, payload.get("total_count", len(jobs))
-    return payload, len(payload)
+    return payload["jobs"], payload["total_count"]
 
 
 def main(argv=None):
@@ -86,18 +89,17 @@ def main(argv=None):
     jobs, total_count = _read_jobs(args.jobs)
     complete = len(jobs) == total_count
     rerun = complete and should_rerun(jobs, args.run_attempt)
+
     if not complete:
         print(
             f"The jobs list is short: {len(jobs)} of {total_count}. "
             "A failure can sit on a page this helper did not read."
         )
 
-    failures = failing_jobs(jobs)
-    dropped = [job["name"] for job in failures if is_dropped(job)]
-    real = [job["name"] for job in failures if not is_dropped(job)]
+    dropped, real_failures = partition_failures(jobs)
     print(f"Attempt {args.run_attempt} of {MAX_ATTEMPTS}.")
-    print(f"Dropped jobs: {', '.join(dropped) or 'none'}")
-    print(f"Other failed jobs: {', '.join(real) or 'none'}")
+    print(f"Dropped jobs: {_names(dropped)}")
+    print(f"Other failed jobs: {_names(real_failures)}")
     print(f"Re-run: {rerun}")
 
     output_path = os.environ.get("GITHUB_OUTPUT")
@@ -105,6 +107,10 @@ def main(argv=None):
         with open(output_path, "a", encoding="utf-8") as handle:
             handle.write(f"rerun={'true' if rerun else 'false'}\n")
     return 0
+
+
+def _names(jobs):
+    return ", ".join(job["name"] for job in jobs) or "none"
 
 
 if __name__ == "__main__":
