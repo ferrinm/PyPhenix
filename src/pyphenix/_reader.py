@@ -37,8 +37,10 @@ _VERSION_BY_URI = {uri: version for version, uri in HARMONY_NAMESPACES.items()}
 # filename and the namespace track each other in practice, but the reader
 # detects them independently: the filename finds the file, the namespace
 # picks the parser. Neither keys the other.
-_INDEX_FILENAMES = ("Index.xml", "index.xml", "Index.idx.xml")
-_IMAGES_DIRNAMES = ("Images", "images")
+_CANONICAL_IMAGES_DIRNAME = "Images"
+_CANONICAL_INDEX_FILENAME = "Index.xml"
+_INDEX_FILENAMES = (_CANONICAL_INDEX_FILENAME, "index.xml", "Index.idx.xml")
+_IMAGES_DIRNAMES = (_CANONICAL_IMAGES_DIRNAME, "images")
 
 
 def _find_export_index(experiment_path: Path) -> Optional[Path]:
@@ -103,16 +105,6 @@ def _float_text(
         return float(text)
     except ValueError:
         return None
-
-
-def _int_text(
-    element: Optional[ET.Element], path: str, ns: Dict[str, str]
-) -> Optional[int]:
-    """Read a child element as an integer, or None if it is not one."""
-    value = _float_text(element, path, ns)
-    if value is None:
-        return None
-    return int(value)
 
 
 def _channel_record(
@@ -1283,8 +1275,10 @@ class OperaPhenixReader:
         # readable.
         print("WARNING: Could not definitively detect format. Assuming export format.")
         self.structure_type = "unknown"
-        self.images_path = self.experiment_path / "Images"
-        self.index_xml_path = self.images_path / _INDEX_FILENAMES[0]
+        self.images_path = self.experiment_path / _CANONICAL_IMAGES_DIRNAME
+        self.index_xml_path = (
+            self.images_path / _CANONICAL_INDEX_FILENAME
+        )
 
     def _parse_timepoint_offsets(self) -> np.ndarray:
         """
@@ -1407,16 +1401,11 @@ class OperaPhenixReader:
                             pixel_size_x = float(pix_size_x_elem.text)
                             pixel_size_y = float(pix_size_y_elem.text)
         
-        # V5 records no geometry against a Maps entry, so read what the
-        # Image elements carry. V6 and V7 never reach this: the Maps loop
-        # above already set both values.
+        # V5 records no geometry against a Maps entry. The size can be
+        # measured from a TIFF below, but the resolution cannot, so read
+        # what the Image elements carry. V6 and V7 never reach this: the
+        # Maps loop above already set both values.
         first_image = self.root.find('.//ns:Images/ns:Image', self.ns)
-        if image_size_x is None:
-            size_x = _int_text(first_image, 'ns:ImageSizeX', self.ns)
-            size_y = _int_text(first_image, 'ns:ImageSizeY', self.ns)
-            if size_x is not None and size_y is not None:
-                image_size_x = size_x
-                image_size_y = size_y
         if pixel_size_x is None:
             resolution_x = _float_text(
                 first_image, 'ns:ImageResolutionX', self.ns
@@ -1428,7 +1417,8 @@ class OperaPhenixReader:
                 pixel_size_x = resolution_x
                 pixel_size_y = resolution_y
 
-        # Last resort for the size: open the first image and measure it.
+        # The size, unlike the resolution, is in the pixels themselves,
+        # so measure it from the first image rather than trust the XML.
         if image_size_x is None and first_image is not None:
             url = first_image.find('ns:URL', self.ns).text
             img_path = self._construct_image_path(
@@ -1452,7 +1442,7 @@ class OperaPhenixReader:
                 f"acquired at another resolution, every scale bar and "
                 f"every OME-TIFF physical size taken from it is wrong.",
                 DefaultPixelSizeWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
             pixel_size_x = DEFAULT_PIXEL_SIZE_M
             pixel_size_y = DEFAULT_PIXEL_SIZE_M
@@ -2381,9 +2371,16 @@ class OperaPhenixReader:
         print(f"\nchannels:")
         for ch_id, ch_info in metadata['channels'].items():
             print(f"  channel {ch_id}: {ch_info['name']}")
-            print(f"    excitation: {ch_info['excitation']} nm")
-            print(f"    emission: {ch_info['emission']} nm")
-            print(f"    exposure: {ch_info['exposure']} s")
+            # A V5 export records no wavelength and no exposure against
+            # a channel, so print only the fields it does record. The
+            # alternative reads "excitation: None nm".
+            for key, unit in (
+                ('excitation', 'nm'),
+                ('emission', 'nm'),
+                ('exposure', 's'),
+            ):
+                if ch_info.get(key) is not None:
+                    print(f"    {key}: {ch_info[key]} {unit}")
 
         print(f"\nfields: {metadata['fields']}")
         print(f"timepoints: {metadata['timepoints']}")

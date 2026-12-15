@@ -4,6 +4,22 @@
 
 ### Added
 
+- **Harmony V5 exports are now readable.** Three things stopped them. V5
+  names its index `Images/Index.idx.xml` and the reader looked only for
+  `Index.xml`. The V5 namespace was not in the supported table. A V5
+  `Maps/Map/Entry` holds a flat-field profile and no `ChannelName`, so
+  `metadata.channels` came out empty while `metadata.channel_ids` filled
+  from the images, and every caller that joined the two raised
+  `KeyError`. V5 names each **Channel** on its `Image` elements instead,
+  and the reader now reads them from there. `harmony_version` reports
+  `HarmonyV5`. ([#40])
+- `pyphenix.DefaultPixelSizeWarning`, emitted when an index XML records no
+  image resolution. The reader has always fallen back to a hard-coded
+  pixel size in that case, which is the value of a 40x objective and is
+  wrong for every other magnification. It reached the scale bar of the
+  viewer and the `PhysicalSize` of an OME-TIFF **Save** with nothing to
+  mark it as a guess. A V5 **Export** takes that path, so the guess is
+  now said out loud. ([#40])
 - An OME-TIFF **Save** now writes `Channel/@Color`, so a reader that honours
   OME channel colours — napari-tiff, for one — restores the colormaps the
   viewer showed instead of falling back to greyscale. ([#30])
@@ -70,6 +86,14 @@
   negative value from a malformed `Index.xml` reached the file and
   invalidated it in exactly the way described above. ([#30])
 
+- The napari plugin is now offered for a V5 **Export** directory.
+  `napari_get_reader` tested for `Images/Index.xml` by name and returned
+  nothing for a V5 directory, so napari did not list the plugin. It now
+  shares one index-file search with the reader. ([#40])
+- The dataset overview no longer prints `excitation: None nm` for a
+  channel whose index XML records no wavelength. It prints the fields
+  the export records and omits the rest. ([#40])
+
 ### Internal
 
 - CI action bumps: `pyvista/setup-headless-display-action` 5.0 to 5.2, and
@@ -81,6 +105,7 @@
 [#34]: https://github.com/ferrinm/PyPhenix/pull/34
 [#35]: https://github.com/ferrinm/PyPhenix/pull/35
 [#37]: https://github.com/ferrinm/PyPhenix/pull/37
+[#40]: https://github.com/ferrinm/PyPhenix/issues/40
 
 ## 0.6.0 — 2026-09-01
 

@@ -426,6 +426,20 @@ def test_v5_read_data_returns_every_channel(mock_v5_experiment):
     assert names == ["DAPI", "EGFP"]
 
 
+def test_v5_summary_omits_the_fields_it_has_no_value_for(
+    mock_v5_experiment, capsys
+):
+    """A V5 channel has no wavelength, so no line claims one."""
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    reader.read_data(row=1, column=1, verbose=True)
+
+    printed = capsys.readouterr().out
+    assert "channel 1: DAPI" in printed
+    assert "None nm" not in printed
+    assert "None s" not in printed
+
+
 def test_get_reader_finds_v5_export(mock_v5_experiment):
     """napari offers the plugin for a V5 export directory."""
     reader = napari_get_reader(str(mock_v5_experiment))
