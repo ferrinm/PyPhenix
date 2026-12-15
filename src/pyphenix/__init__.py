@@ -6,6 +6,7 @@ except ImportError:
 from ._reader import napari_get_reader, OperaPhenixReader, FFCProfile
 from ._overview import generate_plate_overview
 from .errors import (
+    DefaultPixelSizeWarning,
     FFCCoverageWarning,
     MissingImageWarning,
     UnsupportedHarmonyVersionError,
@@ -90,6 +91,7 @@ __all__ = [
     "napari_get_reader",
     "OperaPhenixReader",
     "FFCProfile",
+    "DefaultPixelSizeWarning",
     "FFCCoverageWarning",
     "MissingImageWarning",
     "UnsupportedHarmonyVersionError",

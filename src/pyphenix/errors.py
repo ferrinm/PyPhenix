@@ -26,6 +26,22 @@ class FFCCoverageWarning(UserWarning):
     """
 
 
+class DefaultPixelSizeWarning(UserWarning):
+    """Emitted when an index XML records no image resolution.
+
+    Harmony V6 and V7 record ``ImageResolutionX`` and ``ImageResolutionY``
+    against each channel in the ``Maps`` section. A V5 **Export** records
+    no channel metadata there at all, so the reader looks on the ``Image``
+    elements instead. If neither place holds a resolution, the reader
+    falls back to ``pyphenix._reader.DEFAULT_PIXEL_SIZE_M``, which is the
+    value of a 40x objective on this instrument and is wrong for every
+    other magnification. Emitted by :class:`OperaPhenixReader` at
+    construction, because a wrong pixel size reaches the scale bar of the
+    napari viewer and the ``PhysicalSize`` of an OME-TIFF **Save** with
+    nothing else to mark it as a guess.
+    """
+
+
 class MissingImageWarning(UserWarning):
     """Emitted when an experiment declares an image it has no file for.
 

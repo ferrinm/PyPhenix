@@ -47,8 +47,10 @@ One time index in a time-series acquisition.
 
 **Export**:
 A directory produced by Harmony's "Export" operation. Image files are TIFFs
-under `Images/`; metadata is in `Index.xml`. The primary input shape pyphenix
-reads.
+under `Images/`. Metadata is in the index XML beside them. Harmony V6 and V7
+name that file `Index.xml`. Harmony V5 names it `Index.idx.xml`. The reader
+accepts `index.xml` as well, and picks the parser from the XML namespace
+rather than from the filename. The primary input shape pyphenix reads.
 _Avoid_: using for anything pyphenix writes out — that is a **Save**.
 
 **Archive**:
