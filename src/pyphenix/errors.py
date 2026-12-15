@@ -39,9 +39,27 @@ class MissingImageWarning(UserWarning):
     """
 
 
-# This one says that the pixels the caller is about to look at are not the
-# pixels the instrument recorded, so it is worth repeating. Python's default
-# filter shows a warning once per (text, category, module, line), which would
-# silence the second **Load** of the same broken experiment in one napari
-# session -- exactly the case a user needs to be told about.
+class PhenixFormatWarning(UserWarning):
+    """Emitted when pyphenix cannot make sense of an input it must read.
+
+    Two cases raise it, and both leave the reader working from a guess
+    rather than from the data:
+
+    - :class:`~pyphenix.OperaPhenixReader` cannot classify a directory as
+      an **Export** or an **Archive**, so it assumes an **Export**.
+    - The **FFC** profile parser cannot read a ``Coefficients`` array, so
+      the profile loses its polynomial and corrects nothing.
+
+    A reader built with ``verbose=False`` still emits this. That flag asks
+    for a quiet stdout, not for a quiet failure, and a warning goes to
+    stderr. A caller that wants neither report can filter the category.
+    """
+
+
+# Both of these say that the pixels or the correction the caller is about
+# to use are not what the instrument recorded, so they are worth repeating.
+# Python's default filter shows a warning once per (text, category, module,
+# line), which would silence the second **Load** of the same experiment in
+# one napari session -- exactly the case a user needs to be told about.
 warnings.simplefilter('always', MissingImageWarning)
+warnings.simplefilter('always', PhenixFormatWarning)

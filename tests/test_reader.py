@@ -11,10 +11,12 @@ import pytest
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+import pyphenix
 from pyphenix import (
     MissingImageWarning,
     napari_get_reader,
     OperaPhenixReader,
+    PhenixFormatWarning,
     UnsupportedHarmonyVersionError,
 )
 from pyphenix._reader import HARMONY_NAMESPACES, LazyImageArray
@@ -840,3 +842,150 @@ def test_lazy_array_treats_the_last_two_axes_as_the_image(tmp_path, shape, key):
 
     assert result.shape == expected[key].shape
     assert np.array_equal(result, expected[key])
+
+
+# ---------------------------------------------------------------------------
+# A quiet stdout: a caller that passes verbose=False writes its own output
+# there, and a banner in front of that output corrupts it. See issue #38.
+# ---------------------------------------------------------------------------
+
+def _as_archive_layout(root):
+    """Rearrange an export-layout mock into the archive layout.
+
+    The archive layout keeps the images in one directory and the index
+    XML in a separate ``index/`` directory, under any file name.
+    """
+    index_dir = root / "index"
+    index_dir.mkdir()
+    (root / "Images" / "Index.xml").rename(index_dir / "metadata.xml")
+    return root
+
+
+@pytest.mark.parametrize("layout", ["export", "archive"])
+def test_reader_writes_nothing_to_stdout_when_not_verbose(
+    mock_phenix_experiment, capsys, layout
+):
+    """A caller that writes JSON to stdout needs a silent constructor.
+    A format-detection line in front of that JSON makes the caller's
+    ``json.load`` fail at character 0 -- after a conversion already
+    copied the pixels."""
+    root = mock_phenix_experiment
+    if layout == "archive":
+        root = _as_archive_layout(root)
+
+    reader = OperaPhenixReader(str(root), verbose=False)
+
+    assert reader.structure_type == layout
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("layout", ["export", "archive"])
+def test_reader_still_names_the_detected_layout_when_verbose(
+    mock_phenix_experiment, capsys, layout
+):
+    """Silencing the default must not remove the diagnostic. A user who
+    asks for verbose output still gets the layout the detector chose.
+
+    The directory names are compared in lower case on purpose. The
+    detector probes ``images`` before ``Images``, so a case-insensitive
+    filesystem reports the lower-case spelling for a directory created
+    as ``Images``. An exact-case assertion passes on Linux only."""
+    root = mock_phenix_experiment
+    if layout == "archive":
+        root = _as_archive_layout(root)
+
+    OperaPhenixReader(str(root), verbose=True)
+
+    out = capsys.readouterr().out.lower()
+    if layout == "archive":
+        assert "detected directory format: images/ and index/" in out
+        assert "using index file: metadata.xml" in out
+    else:
+        assert "detected directory format: images/index.xml" in out
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_reader_warns_instead_of_printing_for_an_unknown_layout(
+    tmp_path, capsys, verbose
+):
+    """A directory the detector cannot classify is a real problem, and
+    the reader works from a guess from there. Silence is not the same as
+    suppression, so that guess is said out loud at every verbosity
+    setting -- on stderr, where it cannot corrupt a caller's stdout."""
+    with (
+        pytest.warns(PhenixFormatWarning, match="Could not detect"),
+        pytest.raises(FileNotFoundError, match="Images directory"),
+    ):
+        OperaPhenixReader(str(tmp_path), verbose=verbose)
+
+    assert capsys.readouterr().out == ""
+
+
+def test_unknown_layout_warning_names_the_caller(tmp_path):
+    """``stacklevel`` aims the warning at the line that built the reader.
+    A warning filed against a line inside ``_reader.py`` names no caller
+    and tells a user nothing they can act on."""
+    with (
+        pytest.warns(PhenixFormatWarning) as caught,
+        pytest.raises(FileNotFoundError),
+    ):
+        OperaPhenixReader(str(tmp_path), verbose=False)
+
+    assert Path(caught[0].filename) == Path(__file__)
+
+
+def test_phenix_format_warning_is_not_deduplicated(tmp_path):
+    """Once per reader, not once per process. The napari widget builds a
+    new reader on every **Load**, and Python's default filter shows a
+    warning once per (text, category, module, line) -- so the second
+    Load of the same unclassifiable directory would say nothing at all.
+
+    Run in a fresh interpreter because pytest resets the filter list
+    around every test, and ``pytest.warns`` installs an ``always``
+    filter of its own. Either one hides what importing pyphenix did."""
+    probe = (
+        "import sys, pyphenix\n"
+        "for _ in range(2):\n"
+        "    try:\n"
+        "        pyphenix.OperaPhenixReader(sys.argv[1], verbose=False)\n"
+        "    except FileNotFoundError:\n"
+        "        pass\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", probe, str(tmp_path)],
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.stderr.count("Could not detect the layout") == 2, done.stderr
+    assert done.stdout == ""
+
+
+def test_phenix_format_warning_filter_is_registered():
+    """The ``always`` filter is what makes the warning above repeat, so
+    assert it directly. A fresh interpreter again: pytest resets
+    ``warnings.filters`` around every test, so an in-process check
+    proves nothing about what importing pyphenix did."""
+    probe = (
+        "import warnings, pyphenix\n"
+        "print(any(a == 'always' and c is pyphenix.PhenixFormatWarning\n"
+        "          for a, _, c, _, _ in warnings.filters))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True
+    )
+
+    assert done.stdout.strip() == "True", done.stderr
+
+
+def test_phenix_format_warning_is_a_narrow_filterable_category():
+    """A caller filters this category to opt out of the guess reports.
+    That only works if the category is reachable from the package root
+    and is narrower than ``UserWarning`` -- otherwise opting out of
+    these two reports silences every other warning pyphenix raises."""
+    from pyphenix.errors import PhenixFormatWarning as via_errors
+
+    assert via_errors is PhenixFormatWarning
+    assert issubclass(PhenixFormatWarning, UserWarning)
+    assert PhenixFormatWarning is not UserWarning
+    assert "PhenixFormatWarning" in pyphenix.__all__

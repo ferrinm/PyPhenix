@@ -2,13 +2,20 @@
 apply_ffc(dtype=...), and FFCCoverageWarning."""
 
 import warnings
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import pyphenix
-from pyphenix import FFCCoverageWarning, FFCProfile, OperaPhenixReader
+from pyphenix import (
+    FFCCoverageWarning,
+    FFCProfile,
+    OperaPhenixReader,
+    PhenixFormatWarning,
+)
+from pyphenix._reader import parse_ffc_string
 from pyphenix.errors import FFCCoverageWarning as FFCCoverageWarning_via_errors
 
 
@@ -249,3 +256,64 @@ def test_apply_ffc_apply_false_returns_input_unchanged():
     data = np.full((1, 1, 1, 4, 4), 100, dtype=np.uint16)
     out = reader.apply_ffc(data, [1], apply=False, verbose=False)
     assert out is data
+
+
+# ---------------------------------------------------------------------------
+# Malformed Coefficients: warn, do not print. See issue #38.
+# ---------------------------------------------------------------------------
+
+# Both inputs hold a Coefficients array that ast.literal_eval rejects.
+# The parser reads the array with two regexes: the first one needs
+# another key after the array, and the second one runs only when the
+# first one finds nothing. Each regex has its own failure path, so each
+# one is tested.
+MALFORMED_COEFFICIENTS = {
+    "primary": (
+        "{Background: {Character: NonFlat, Mean: 100.0, Profile: "
+        "{Type: Polynomial, Coefficients: [[1,,2]], Dims: [2, 2]}}}"
+    ),
+    "alternate": (
+        "{Background: {Character: NonFlat, Mean: 100.0, Profile: "
+        "{Type: Polynomial, Coefficients: [[1,,2]]}}}"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "ffc_str", MALFORMED_COEFFICIENTS.values(),
+    ids=MALFORMED_COEFFICIENTS.keys(),
+)
+def test_malformed_coefficients_warn_and_keep_the_offending_text(ffc_str):
+    """An **FFC** profile that loses its polynomial corrects nothing, so
+    the failure is said out loud rather than printed to stdout.
+
+    The message carries the text that failed. The exception alone names
+    no plate, no **Channel** and no input, which is not enough to act on
+    a bug report."""
+    with pytest.warns(PhenixFormatWarning, match=r"\[\[1,,2\]\]"):
+        parsed = parse_ffc_string(ffc_str)
+
+    assert "Coefficients" not in parsed["Background"].get("Profile", {})
+
+
+@pytest.mark.parametrize(
+    "ffc_str", MALFORMED_COEFFICIENTS.values(),
+    ids=MALFORMED_COEFFICIENTS.keys(),
+)
+def test_malformed_coefficients_write_nothing_to_stdout(ffc_str, capsys):
+    """The parser runs inside the reader constructor, which a caller can
+    build before it writes its own JSON to stdout."""
+    with pytest.warns(PhenixFormatWarning):
+        parse_ffc_string(ffc_str)
+
+    assert capsys.readouterr().out == ""
+
+
+def test_malformed_coefficients_warning_names_the_caller():
+    """``stacklevel`` aims the warning at the line that called the
+    parser. ``parse_ffc_string`` is one frame shallower than
+    ``_detect_structure``, so it needs its own value."""
+    with pytest.warns(PhenixFormatWarning) as caught:
+        parse_ffc_string(MALFORMED_COEFFICIENTS["primary"])
+
+    assert Path(caught[0].filename) == Path(__file__)

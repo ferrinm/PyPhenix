@@ -8,6 +8,7 @@ from ._overview import generate_plate_overview
 from .errors import (
     FFCCoverageWarning,
     MissingImageWarning,
+    PhenixFormatWarning,
     UnsupportedHarmonyVersionError,
 )
 
@@ -92,6 +93,7 @@ __all__ = [
     "FFCProfile",
     "FFCCoverageWarning",
     "MissingImageWarning",
+    "PhenixFormatWarning",
     "UnsupportedHarmonyVersionError",
     "generate_plate_overview",
 ]

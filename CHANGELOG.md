@@ -12,6 +12,12 @@
   zero, which is indistinguishable from a genuinely black field, so a
   partial acquisition used to open silently and look complete. The eager
   path already reported its gaps. ([#35])
+- `pyphenix.PhenixFormatWarning`, raised when the reader works from a guess
+  instead of from the data. Two cases raise it: a directory that matches
+  neither the **Export** nor the **Archive** layout, and an **FFC**
+  `Coefficients` array the parser cannot read. Both used to print to
+  stdout. A caller can filter the category to opt out of either report
+  without silencing every other warning. ([#38])
 
 ### Changed
 
@@ -81,6 +87,7 @@
 [#34]: https://github.com/ferrinm/PyPhenix/pull/34
 [#35]: https://github.com/ferrinm/PyPhenix/pull/35
 [#37]: https://github.com/ferrinm/PyPhenix/pull/37
+[#38]: https://github.com/ferrinm/PyPhenix/issues/38
 
 ## 0.6.0 — 2026-09-01
 
