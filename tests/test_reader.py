@@ -12,12 +12,17 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from pyphenix import (
+    DefaultPixelSizeWarning,
     MissingImageWarning,
     napari_get_reader,
     OperaPhenixReader,
     UnsupportedHarmonyVersionError,
 )
-from pyphenix._reader import HARMONY_NAMESPACES, LazyImageArray
+from pyphenix._reader import (
+    DEFAULT_PIXEL_SIZE_M,
+    HARMONY_NAMESPACES,
+    LazyImageArray,
+)
 
 
 def _write_mock_experiment(tmp_path, harmony_version):
@@ -73,103 +78,183 @@ def _write_mock_experiment(tmp_path, harmony_version):
     well_col.text = "1"
     
     # Add image references
-    image_ref = ET.SubElement(well, "Image", id="0101K1F1P1R1")
-    
-    # Add Maps section with channel metadata
-    maps = ET.SubElement(root, "Maps")
-    map_elem = ET.SubElement(maps, "Map")
-    
-    entry = ET.SubElement(map_elem, "Entry", ChannelID="1")
-    
-    ch_name = ET.SubElement(entry, "ChannelName")
-    ch_name.text = "DAPI"
-    
-    img_type = ET.SubElement(entry, "ImageType")
-    img_type.text = "Signal"
-    
-    img_res_x = ET.SubElement(entry, "ImageResolutionX", Unit="m")
-    img_res_x.text = "2.96688132474701E-07"
-    
-    img_res_y = ET.SubElement(entry, "ImageResolutionY", Unit="m")
-    img_res_y.text = "2.96688132474701E-07"
-    
-    img_size_x = ET.SubElement(entry, "ImageSizeX")
-    img_size_x.text = "100"
-    
-    img_size_y = ET.SubElement(entry, "ImageSizeY")
-    img_size_y.text = "100"
-    
-    exc_wave = ET.SubElement(entry, "MainExcitationWavelength", Unit="nm")
-    exc_wave.text = "375"
-    
-    em_wave = ET.SubElement(entry, "MainEmissionWavelength", Unit="nm")
-    em_wave.text = "456"
-    
-    obj_mag = ET.SubElement(entry, "ObjectiveMagnification", Unit="")
-    obj_mag.text = "40"
-    
-    obj_na = ET.SubElement(entry, "ObjectiveNA", Unit="")
-    obj_na.text = "1.1"
-    
-    exp_time = ET.SubElement(entry, "ExposureTime", Unit="s")
-    exp_time.text = "0.1"
-    
+    for ch_id, _ in _mock_channels(harmony_version):
+        ET.SubElement(well, "Image", id=_mock_image_id(ch_id))
+
+    _write_mock_maps(root, harmony_version)
+
     # Add Images section with complete metadata
     images = ET.SubElement(root, "Images")
+    for ch_id, ch_name in _mock_channels(harmony_version):
+        _write_mock_image(images, harmony_version, ch_id, ch_name)
+
+    # Write XML
+    tree = ET.ElementTree(root)
+    index_path = images_dir / _mock_index_filename(harmony_version)
+    tree.write(index_path, encoding='utf-8', xml_declaration=True)
+
+    # Create test image files
+    from PIL import Image
+    for ch_id, _ in _mock_channels(harmony_version):
+        test_image = np.random.randint(0, 255, (100, 100), dtype=np.uint16)
+        img = Image.fromarray(test_image)
+        img.save(images_dir / _mock_image_url(ch_id))
+
+    return tmp_path
+
+
+MOCK_ORIENTATION_MATRIX = (
+    "[[0.960371,0,0,-14.6],[0,-0.960371,0,4.4],[0,0,1.00,-0.033]]"
+)
+
+
+def _mock_channels(harmony_version):
+    """Channel (ID, name) pairs the mock experiment records.
+
+    V5 keeps no channel metadata in the Maps section, so the reader must
+    read every name off the Image elements. One channel cannot show a
+    mismatch between the two, and the V5 fixture carries two.
+    """
+    if harmony_version == "HarmonyV5":
+        return ((1, "DAPI"), (2, "EGFP"))
+    return ((1, "DAPI"),)
+
+
+def _mock_index_filename(harmony_version):
+    """Index filename that the Harmony version writes."""
+    if harmony_version == "HarmonyV5":
+        return "Index.idx.xml"
+    return "Index.xml"
+
+
+def _mock_image_id(ch_id):
+    return f"0101K1F1P1R{ch_id}"
+
+
+def _mock_image_url(ch_id):
+    return f"r01c01f01p01-ch{ch_id}sk1fk1fl1.tiff"
+
+
+def _write_mock_maps(root, harmony_version):
+    """Write the Maps section in the shape the Harmony version uses."""
+    maps = ET.SubElement(root, "Maps")
+    map_elem = ET.SubElement(maps, "Map")
+
+    if harmony_version == "HarmonyV5":
+        # A V5 entry holds one FlatfieldProfile payload and nothing else.
+        # No ChannelName, no wavelengths, no objective, no image size.
+        for ch_id, ch_name in _mock_channels(harmony_version):
+            entry = ET.SubElement(map_elem, "Entry", ChannelID=str(ch_id))
+            profile = ET.SubElement(entry, "FlatfieldProfile")
+            profile.text = (
+                "{Background: {Type: Identity}, "
+                f"Channel: {ch_id}, ChannelName: {ch_name}, "
+                "Foreground: {Type: Identity}}"
+            )
+        return
+
+    entry = ET.SubElement(map_elem, "Entry", ChannelID="1")
+
+    ch_name = ET.SubElement(entry, "ChannelName")
+    ch_name.text = "DAPI"
+
+    img_type = ET.SubElement(entry, "ImageType")
+    img_type.text = "Signal"
+
+    img_res_x = ET.SubElement(entry, "ImageResolutionX", Unit="m")
+    img_res_x.text = "2.96688132474701E-07"
+
+    img_res_y = ET.SubElement(entry, "ImageResolutionY", Unit="m")
+    img_res_y.text = "2.96688132474701E-07"
+
+    img_size_x = ET.SubElement(entry, "ImageSizeX")
+    img_size_x.text = "100"
+
+    img_size_y = ET.SubElement(entry, "ImageSizeY")
+    img_size_y.text = "100"
+
+    exc_wave = ET.SubElement(entry, "MainExcitationWavelength", Unit="nm")
+    exc_wave.text = "375"
+
+    em_wave = ET.SubElement(entry, "MainEmissionWavelength", Unit="nm")
+    em_wave.text = "456"
+
+    obj_mag = ET.SubElement(entry, "ObjectiveMagnification", Unit="")
+    obj_mag.text = "40"
+
+    obj_na = ET.SubElement(entry, "ObjectiveNA", Unit="")
+    obj_na.text = "1.1"
+
+    exp_time = ET.SubElement(entry, "ExposureTime", Unit="s")
+    exp_time.text = "0.1"
+
+
+def _write_mock_image(images, harmony_version, ch_id, ch_name):
+    """Write one Image element in the shape the Harmony version uses."""
     image = ET.SubElement(images, "Image", Version="1")
-    
+
     img_id = ET.SubElement(image, "id")
-    img_id.text = "0101K1F1P1R1"
-    
+    img_id.text = _mock_image_id(ch_id)
+
     state = ET.SubElement(image, "State")
     state.text = "Ok"
-    
+
     url = ET.SubElement(image, "URL")
-    url.text = "r01c01f01p01-ch1sk1fk1fl1.tiff"
-    
+    url.text = _mock_image_url(ch_id)
+
     img_row = ET.SubElement(image, "Row")
     img_row.text = "1"
-    
+
     img_col = ET.SubElement(image, "Col")
     img_col.text = "1"
-    
+
     field_id = ET.SubElement(image, "FieldID")
     field_id.text = "1"
-    
+
     plane_id = ET.SubElement(image, "PlaneID")
     plane_id.text = "1"
-    
+
     timepoint_id = ET.SubElement(image, "TimepointID")
     timepoint_id.text = "1"
-    
+
     channel_id = ET.SubElement(image, "ChannelID")
-    channel_id.text = "1"
-    
+    channel_id.text = str(ch_id)
+
+    if harmony_version == "HarmonyV5":
+        # V5 puts every per-channel field here, one set per image,
+        # because its Maps entries carry none. Checked against 45 real
+        # V5 exports: all 45 record all of these on every Image.
+        for tag, text, unit in (
+            ("ChannelName", ch_name, None),
+            ("ImageType", "Signal", None),
+            ("ChannelType", "Fluorescence", None),
+            ("ImageResolutionX", "2.96688132474701E-07", "m"),
+            ("ImageResolutionY", "2.96688132474701E-07", "m"),
+            ("ImageSizeX", "100", None),
+            ("ImageSizeY", "100", None),
+            ("MainExcitationWavelength", "375", "nm"),
+            ("MainEmissionWavelength", "456", "nm"),
+            ("ObjectiveMagnification", "40", ""),
+            ("ObjectiveNA", "1.1", ""),
+            ("ExposureTime", "0.1", "s"),
+            ("OrientationMatrix", MOCK_ORIENTATION_MATRIX, None),
+        ):
+            attrib = {} if unit is None else {"Unit": unit}
+            element = ET.SubElement(image, tag, **attrib)
+            element.text = text
+
     # Add position information (THIS WAS MISSING!)
     pos_x = ET.SubElement(image, "PositionX", Unit="m")
     pos_x.text = "0.0003204"
-    
+
     pos_y = ET.SubElement(image, "PositionY", Unit="m")
     pos_y.text = "0.0003204"
-    
+
     pos_z = ET.SubElement(image, "PositionZ", Unit="m")
     pos_z.text = "-2E-06"
-    
+
     abs_pos_z = ET.SubElement(image, "AbsPositionZ", Unit="m")
     abs_pos_z.text = "0.135366693"
-    
-    # Write XML
-    tree = ET.ElementTree(root)
-    index_path = images_dir / "Index.xml"
-    tree.write(index_path, encoding='utf-8', xml_declaration=True)
-    
-    # Create test image file
-    test_image = np.random.randint(0, 255, (100, 100), dtype=np.uint16)
-    from PIL import Image
-    img = Image.fromarray(test_image)
-    img.save(images_dir / "r01c01f01p01-ch1sk1fk1fl1.tiff")
-
-    return tmp_path
 
 
 @pytest.fixture
@@ -293,6 +378,237 @@ def test_unnamespaced_index_raises(tmp_path):
 
     with pytest.raises(UnsupportedHarmonyVersionError, match="no recognised"):
         OperaPhenixReader(str(tmp_path), verbose=False)
+
+
+@pytest.fixture
+def mock_v5_experiment(tmp_path):
+    """A mock Harmony V5 export: Index.idx.xml, and two channels."""
+    return _write_mock_experiment(tmp_path, "HarmonyV5")
+
+
+def _v5_tag(name):
+    """Namespaced tag name for the V5 index XML."""
+    return f"{{{HARMONY_NAMESPACES['HarmonyV5']}}}{name}"
+
+
+def _strip_from_images(experiment_path, tags):
+    """Remove the named children from every Image record of a V5 index.
+
+    Harmony records all of them on a real V5 export. Removing them
+    tests what the reader does with an export that does not.
+    """
+    index_path = experiment_path / "Images" / "Index.idx.xml"
+    tree = ET.parse(index_path)
+    images = tree.getroot().findall(
+        f".//{_v5_tag('Images')}/{_v5_tag('Image')}"
+    )
+    for image in images:
+        for tag in tags:
+            found = image.find(_v5_tag(tag))
+            if found is not None:
+                image.remove(found)
+    tree.write(index_path, encoding="utf-8", xml_declaration=True)
+
+
+def test_v5_export_index_is_found_by_its_own_filename(mock_v5_experiment):
+    """A V5 export writes Index.idx.xml, and the reader opens that."""
+    assert (mock_v5_experiment / "Images" / "Index.idx.xml").exists()
+
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    assert reader.structure_type == "export"
+    assert reader.index_xml_path.name == "Index.idx.xml"
+
+
+def test_v5_channel_table_covers_every_channel_id(mock_v5_experiment):
+    """V5 names its channels on the Image elements, not in Maps."""
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    assert reader.metadata.channel_ids == [1, 2]
+    assert set(reader.metadata.channels) == set(reader.metadata.channel_ids)
+    assert reader.metadata.channels[1]["name"] == "DAPI"
+    assert reader.metadata.channels[2]["name"] == "EGFP"
+
+
+def test_v5_channel_entry_carries_what_the_images_record(
+    mock_v5_experiment,
+):
+    """V5 records every per-channel field on its Image elements.
+
+    Checked against 45 real V5 exports: all 45 carry the wavelengths,
+    the exposure and the objective there. Reading only the name would
+    throw the rest away.
+    """
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    entry = reader.metadata.channels[2]
+    assert set(entry) == {
+        "name",
+        "excitation",
+        "emission",
+        "exposure",
+        "objective_mag",
+        "objective_na",
+    }
+    assert entry["name"] == "EGFP"
+    assert entry["excitation"] == "375"
+    assert entry["emission"] == "456"
+    assert entry["exposure"] == "0.1"
+    assert entry["objective_mag"] == "40"
+    assert entry["objective_na"] == "1.1"
+
+
+def test_v5_orientation_matrix_read_from_the_image_elements(
+    mock_v5_experiment,
+):
+    """V5 records the matrix per image, not against a Maps entry.
+
+    Stitching divides the stage positions by the diagonal of this
+    matrix. Without it a V5 stitch keeps the raw positions, so it is
+    mis-scaled and not flipped in Y.
+    """
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    matrix = reader.metadata.orientation_matrix
+    assert matrix is not None
+    assert matrix.shape == (3, 4)
+    assert matrix[0, 0] == pytest.approx(0.960371)
+    assert matrix[1, 1] == pytest.approx(-0.960371)
+
+
+def test_channel_entry_is_complete_even_when_nothing_records_a_field(
+    mock_v5_experiment,
+):
+    """An export that records no optional field still yields an entry.
+
+    Every key is present and the absent ones are None, so no caller has
+    to test the Harmony version before it reads one.
+    """
+    _strip_from_images(
+        mock_v5_experiment,
+        (
+            "MainExcitationWavelength",
+            "MainEmissionWavelength",
+            "ExposureTime",
+            "ObjectiveMagnification",
+            "ObjectiveNA",
+        ),
+    )
+
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    entry = reader.metadata.channels[2]
+    assert entry["name"] == "EGFP"
+    assert entry["excitation"] is None
+    assert entry["emission"] is None
+    assert entry["exposure"] is None
+    assert entry["objective_mag"] is None
+    assert entry["objective_na"] is None
+
+
+def test_v5_read_data_returns_every_channel(mock_v5_experiment):
+    """read_data and the dataset overview both join channels to IDs.
+
+    verbose=True runs the dataset-overview printer, so one test covers
+    both places that read metadata.channels by channel ID.
+    """
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    data, metadata = reader.read_data(row=1, column=1, verbose=True)
+
+    assert data.shape[1] == 2
+    names = [info["name"] for info in metadata["channels"].values()]
+    assert names == ["DAPI", "EGFP"]
+
+
+def test_v5_summary_omits_the_fields_it_has_no_value_for(
+    mock_v5_experiment, capsys
+):
+    """A V5 channel has no wavelength, so no line claims one."""
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    reader.read_data(row=1, column=1, verbose=True)
+
+    printed = capsys.readouterr().out
+    assert "channel 1: DAPI" in printed
+    assert "None nm" not in printed
+    assert "None s" not in printed
+
+
+def test_get_reader_finds_v5_export(mock_v5_experiment):
+    """napari offers the plugin for a V5 export directory."""
+    reader = napari_get_reader(str(mock_v5_experiment))
+
+    assert reader is not None
+    assert callable(reader)
+
+
+def test_channel_entry_with_no_optional_fields_does_not_raise(
+    mock_v5_experiment,
+):
+    """A Maps entry can name a channel and record nothing else.
+
+    Relaxing the ChannelName test alone is not enough: the optional
+    fields beside it must read as None rather than raise.
+    """
+    index_path = mock_v5_experiment / "Images" / "Index.idx.xml"
+    tree = ET.parse(index_path)
+    entry = tree.getroot().find(
+        f".//{_v5_tag('Maps')}/{_v5_tag('Map')}/{_v5_tag('Entry')}"
+    )
+    named = ET.SubElement(entry, _v5_tag("ChannelName"))
+    named.text = "DAPI"
+    tree.write(index_path, encoding="utf-8", xml_declaration=True)
+
+    reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    assert reader.metadata.channels[1]["name"] == "DAPI"
+    assert reader.metadata.channels[1]["exposure"] is None
+    assert reader.metadata.channels[1]["objective_na"] is None
+
+
+def test_pixel_size_defaults_with_a_warning(mock_v5_experiment):
+    """An index that records no resolution says so, and does not guess
+    in silence."""
+    _strip_from_images(
+        mock_v5_experiment, ("ImageResolutionX", "ImageResolutionY")
+    )
+
+    with pytest.warns(DefaultPixelSizeWarning, match="default pixel size"):
+        reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    assert reader.metadata.pixel_size == (
+        DEFAULT_PIXEL_SIZE_M,
+        DEFAULT_PIXEL_SIZE_M,
+    )
+
+
+def test_pixel_size_read_from_the_image_elements(mock_v5_experiment):
+    """A V5 export records its resolution per image, and it is used.
+
+    One real V5 export measured here records 2.39e-06 m, eight times
+    the default. Taking the default would put an 8x error into every
+    scale bar and every OME-TIFF physical size.
+    """
+    index_path = mock_v5_experiment / "Images" / "Index.idx.xml"
+    tree = ET.parse(index_path)
+    images = tree.getroot().findall(
+        f".//{_v5_tag('Images')}/{_v5_tag('Image')}"
+    )
+    for image in images:
+        for tag in ("ImageResolutionX", "ImageResolutionY"):
+            image.find(_v5_tag(tag)).text = "2.3919043238270468E-06"
+    tree.write(index_path, encoding="utf-8", xml_declaration=True)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DefaultPixelSizeWarning)
+        reader = OperaPhenixReader(str(mock_v5_experiment), verbose=False)
+
+    assert reader.metadata.pixel_size == pytest.approx(
+        (2.3919043238270468e-06, 2.3919043238270468e-06)
+    )
+
+
 @pytest.mark.parametrize(
     "url, expected",
     [

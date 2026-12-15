@@ -13,17 +13,59 @@ import warnings
 from ._colormaps import channel_color
 from ._save import save_numpy, save_ome_tiff
 from .errors import (
+    DefaultPixelSizeWarning,
     FFCCoverageWarning,
     MissingImageWarning,
     UnsupportedHarmonyVersionError,
 )
 
+# Pixel size the reader falls back to when the index XML records none.
+# It is the value a 40x objective gives on this instrument, so it is
+# right only by luck. See DefaultPixelSizeWarning.
+DEFAULT_PIXEL_SIZE_M = 2.96688132474701E-07
+
 
 HARMONY_NAMESPACES = {
+    "HarmonyV5": "http://www.perkinelmer.com/PEHH/HarmonyV5",
     "HarmonyV6": "http://www.perkinelmer.com/PEHH/HarmonyV6",
     "HarmonyV7": "43B2A954-E3C3-47E1-B392-6635266B0DD3/HarmonyV7",
 }
 _VERSION_BY_URI = {uri: version for version, uri in HARMONY_NAMESPACES.items()}
+
+# Names Harmony gives the index XML inside the images directory of an
+# export. V5 writes Index.idx.xml, V6 and V7 write Index.xml. The
+# filename and the namespace track each other in practice, but the reader
+# detects them independently: the filename finds the file, the namespace
+# picks the parser. Neither keys the other.
+_CANONICAL_IMAGES_DIRNAME = "Images"
+_CANONICAL_INDEX_FILENAME = "Index.xml"
+_INDEX_FILENAMES = (_CANONICAL_INDEX_FILENAME, "index.xml", "Index.idx.xml")
+_IMAGES_DIRNAMES = (_CANONICAL_IMAGES_DIRNAME, "images")
+
+
+def _find_export_index(experiment_path: Path) -> Optional[Path]:
+    """Find the index XML of an export directory.
+
+    Parameters
+    ----------
+    experiment_path : Path
+        Directory to search.
+
+    Returns
+    -------
+    Path or None
+        Path of the first index XML found below the images directory, or
+        None if the directory holds no index XML.
+    """
+    for images_name in _IMAGES_DIRNAMES:
+        images_path = experiment_path / images_name
+        if not images_path.is_dir():
+            continue
+        for index_name in _INDEX_FILENAMES:
+            index_path = images_path / index_name
+            if index_path.exists():
+                return index_path
+    return None
 
 
 def _namespace_map(root: ET.Element) -> Dict[str, str]:
@@ -32,6 +74,61 @@ def _namespace_map(root: ET.Element) -> Dict[str, str]:
     if match is None:
         return {}
     return {"ns": match.group(1)}
+
+
+def _text(
+    element: Optional[ET.Element], path: str, ns: Dict[str, str]
+) -> Optional[str]:
+    """Read the text of a child element, or None if the child is absent.
+
+    Harmony omits whole groups of fields between versions. V5 records no
+    wavelength, no exposure and no objective against a channel. Each read
+    returns None instead of an ``AttributeError`` on a child that is not
+    there.
+    """
+    if element is None:
+        return None
+    found = element.find(path, ns)
+    if found is None:
+        return None
+    return found.text
+
+
+def _float_text(
+    element: Optional[ET.Element], path: str, ns: Dict[str, str]
+) -> Optional[float]:
+    """Read a child element as a float, or None if it is not one."""
+    text = _text(element, path, ns)
+    if text is None:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _channel_record(
+    name: Optional[str],
+    excitation: Optional[str] = None,
+    emission: Optional[str] = None,
+    exposure: Optional[str] = None,
+    objective_mag: Optional[str] = None,
+    objective_na: Optional[str] = None,
+) -> Dict[str, Optional[str]]:
+    """Build one entry of ``PhenixMetadata.channels``.
+
+    Every key is present for every Harmony version, so a caller can read
+    any of them without a version test. A field the index XML does not
+    record is None. V5 records the name only.
+    """
+    return {
+        'name': name,
+        'excitation': excitation,
+        'emission': emission,
+        'exposure': exposure,
+        'objective_mag': objective_mag,
+        'objective_na': objective_na,
+    }
 
 
 @dataclass
@@ -1134,18 +1231,16 @@ class OperaPhenixReader:
         - self.index_xml_path: path to index XML file
         """
         # Try export format first (case-insensitive check)
-        for images_name in ["Images", "images"]:
-            export_images = self.experiment_path / images_name
-            if export_images.exists():
-                # Look for Index.xml (case variations)
-                for index_name in ["Index.xml", "index.xml"]:
-                    export_index = export_images / index_name
-                    if export_index.exists():
-                        self.structure_type = "export"
-                        self.images_path = export_images
-                        self.index_xml_path = export_index
-                        print(f"Detected directory format: {images_name}/{index_name}")
-                        return
+        export_index = _find_export_index(self.experiment_path)
+        if export_index is not None:
+            self.structure_type = "export"
+            self.images_path = export_index.parent
+            self.index_xml_path = export_index
+            print(
+                "Detected directory format: "
+                f"{export_index.parent.name}/{export_index.name}"
+            )
+            return
 
         # Try archive format (images/ and separate index/ directory)
         archive_images = None
@@ -1173,11 +1268,17 @@ class OperaPhenixReader:
                 print(f"  Using index file: {self.index_xml_path.name}")
                 return
 
-        # Fallback: assume export format but warn
+        # Fallback: assume export format but warn.
+        # _find_export_index already searched every candidate index
+        # filename above and found none, so this path names the most
+        # common shape only to make the FileNotFoundError that follows
+        # readable.
         print("WARNING: Could not definitively detect format. Assuming export format.")
         self.structure_type = "unknown"
-        self.images_path = self.experiment_path / "Images"
-        self.index_xml_path = self.images_path / "Index.xml"
+        self.images_path = self.experiment_path / _CANONICAL_IMAGES_DIRNAME
+        self.index_xml_path = (
+            self.images_path / _CANONICAL_INDEX_FILENAME
+        )
 
     def _parse_timepoint_offsets(self) -> np.ndarray:
         """
@@ -1232,11 +1333,20 @@ class OperaPhenixReader:
                 orient_elem = entry.find('ns:OrientationMatrix', self.ns)
                 if orient_elem is not None:
                     # Parse string like "[[0.960371,0,0,-14.6],[0,-0.960371,0,4.4],[0,0,1.00,-0.033]]"
-                    import re
-                    import ast
+                    # re and ast are imported at module level. A local
+                    # import here would make every ast reference in this
+                    # function local, including the one below it.
                     matrix_str = orient_elem.text
                     matrix_list = ast.literal_eval(matrix_str)
                     return np.array(matrix_list)
+
+        # V5 records the matrix on each Image element instead. Without
+        # it, _read_images_stitched keeps the raw stage positions, so a
+        # V5 stitch comes out mis-scaled and not flipped in Y.
+        first_image = self.root.find('.//ns:Images/ns:Image', self.ns)
+        matrix_str = _text(first_image, 'ns:OrientationMatrix', self.ns)
+        if matrix_str:
+            return np.array(ast.literal_eval(matrix_str))
         return None
     
     def _parse_metadata(self) -> PhenixMetadata:
@@ -1263,19 +1373,27 @@ class OperaPhenixReader:
             for entry in entries:
                 # Check if this entry has channel metadata
                 ch_name_elem = entry.find('ns:ChannelName', self.ns)
-                if ch_name_elem is not None:
-                    ch_id = int(entry.attrib['ChannelID'])
-                    
-                    # Extract channel information
-                    channels[ch_id] = {
-                        'name': ch_name_elem.text,
-                        'excitation': entry.find('ns:MainExcitationWavelength', self.ns).text,
-                        'emission': entry.find('ns:MainEmissionWavelength', self.ns).text,
-                        'exposure': entry.find('ns:ExposureTime', self.ns).text,
-                        'objective_mag': entry.find('ns:ObjectiveMagnification', self.ns).text,
-                        'objective_na': entry.find('ns:ObjectiveNA', self.ns).text,
-                    }
-                    
+                ch_id_text = entry.attrib.get('ChannelID')
+                if ch_name_elem is not None and ch_id_text is not None:
+                    ch_id = int(ch_id_text)
+
+                    # Extract channel information. Each optional field
+                    # reads as None if the entry does not carry it.
+                    channels[ch_id] = _channel_record(
+                        name=ch_name_elem.text,
+                        excitation=_text(
+                            entry, 'ns:MainExcitationWavelength', self.ns
+                        ),
+                        emission=_text(
+                            entry, 'ns:MainEmissionWavelength', self.ns
+                        ),
+                        exposure=_text(entry, 'ns:ExposureTime', self.ns),
+                        objective_mag=_text(
+                            entry, 'ns:ObjectiveMagnification', self.ns
+                        ),
+                        objective_na=_text(entry, 'ns:ObjectiveNA', self.ns),
+                    )
+
                     # Get image dimensions and pixel size from first channel with this info
                     if image_size_x is None:
                         img_size_x_elem = entry.find('ns:ImageSizeX', self.ns)
@@ -1292,26 +1410,53 @@ class OperaPhenixReader:
                             pixel_size_x = float(pix_size_x_elem.text)
                             pixel_size_y = float(pix_size_y_elem.text)
         
-        # Fallback: if we didn't find image dimensions, check if we can get from first image
-        if image_size_x is None:
-            first_image = self.root.find('.//ns:Images/ns:Image', self.ns)
-            if first_image is not None:
-                # Will load one image to get dimensions
-                url = first_image.find('ns:URL', self.ns).text
-                img_path = self._construct_image_path(
-                    url,
-                    int(first_image.find('ns:Row', self.ns).text),
-                    int(first_image.find('ns:Col', self.ns).text),
-                )
-                if img_path.exists():
-                    from PIL import Image as PILImage
-                    with PILImage.open(img_path) as img:
-                        image_size_x = img.width
-                        image_size_y = img.height
-                    # Still need pixel size - use default if not found
-                    pixel_size_x = pixel_size_x or 2.96688132474701E-07
-                    pixel_size_y = pixel_size_y or 2.96688132474701E-07
-        
+        # V5 records no geometry against a Maps entry. The size can be
+        # measured from a TIFF below, but the resolution cannot, so read
+        # what the Image elements carry. V6 and V7 never reach this: the
+        # Maps loop above already set both values.
+        first_image = self.root.find('.//ns:Images/ns:Image', self.ns)
+        if pixel_size_x is None:
+            resolution_x = _float_text(
+                first_image, 'ns:ImageResolutionX', self.ns
+            )
+            resolution_y = _float_text(
+                first_image, 'ns:ImageResolutionY', self.ns
+            )
+            if resolution_x is not None and resolution_y is not None:
+                pixel_size_x = resolution_x
+                pixel_size_y = resolution_y
+
+        # The size, unlike the resolution, is in the pixels themselves,
+        # so measure it from the first image rather than trust the XML.
+        if image_size_x is None and first_image is not None:
+            url = first_image.find('ns:URL', self.ns).text
+            img_path = self._construct_image_path(
+                url,
+                int(first_image.find('ns:Row', self.ns).text),
+                int(first_image.find('ns:Col', self.ns).text),
+            )
+            if img_path.exists():
+                from PIL import Image as PILImage
+                with PILImage.open(img_path) as img:
+                    image_size_x = img.width
+                    image_size_y = img.height
+
+        # Last resort for the resolution: no measurement recovers it, so
+        # say out loud that the value is a guess.
+        if pixel_size_x is None or pixel_size_y is None:
+            warnings.warn(
+                f"{self.index_xml_path} records no image resolution, so "
+                f"the reader used a default pixel size of "
+                f"{DEFAULT_PIXEL_SIZE_M} m. If this experiment was "
+                f"acquired at another resolution, every scale bar and "
+                f"every OME-TIFF physical size taken from it is wrong.",
+                DefaultPixelSizeWarning,
+                stacklevel=3,
+            )
+            pixel_size_x = DEFAULT_PIXEL_SIZE_M
+            pixel_size_y = DEFAULT_PIXEL_SIZE_M
+
+
         # Parse all images to determine dimensions
         images = self.root.findall('.//ns:Images/ns:Image', self.ns)
         timepoints = set()
@@ -1319,15 +1464,49 @@ class OperaPhenixReader:
         planes = set()
         channel_ids = set()
         z_positions = set()
-        
+        image_channel_records = {}
+
         for img in images:
             timepoints.add(int(img.find('ns:TimepointID', self.ns).text))
             fields.add(int(img.find('ns:FieldID', self.ns).text))
             planes.add(int(img.find('ns:PlaneID', self.ns).text))
-            channel_ids.add(int(img.find('ns:ChannelID', self.ns).text))
+            ch_id = int(img.find('ns:ChannelID', self.ns).text)
+            channel_ids.add(ch_id)
+            if ch_id not in image_channel_records:
+                image_channel_records[ch_id] = _channel_record(
+                    name=_text(img, 'ns:ChannelName', self.ns),
+                    excitation=_text(
+                        img, 'ns:MainExcitationWavelength', self.ns
+                    ),
+                    emission=_text(
+                        img, 'ns:MainEmissionWavelength', self.ns
+                    ),
+                    exposure=_text(img, 'ns:ExposureTime', self.ns),
+                    objective_mag=_text(
+                        img, 'ns:ObjectiveMagnification', self.ns
+                    ),
+                    objective_na=_text(img, 'ns:ObjectiveNA', self.ns),
+                )
             z_pos = float(img.find('ns:PositionZ', self.ns).text)
             z_positions.add(z_pos)
-        
+
+        # V5 describes its channels on the Image elements, one set per
+        # image, because its Maps entries describe none. Every V5 export
+        # checked records the name, both wavelengths, the exposure and
+        # the objective there. Fill in every channel the images declare
+        # that the Maps section did not, so that channels covers
+        # channel_ids for every Harmony version and no caller has to
+        # join the two itself.
+        for ch_id in sorted(channel_ids):
+            if ch_id in channels:
+                continue
+            record = image_channel_records.get(ch_id)
+            if record is None:
+                record = _channel_record(name=None)
+            if not record['name']:
+                record['name'] = f"Channel {ch_id}"
+            channels[ch_id] = record
+
         # Calculate Z step
         z_step = None
         if len(z_positions) > 1:
@@ -2217,9 +2396,16 @@ class OperaPhenixReader:
         print(f"\nchannels:")
         for ch_id, ch_info in metadata['channels'].items():
             print(f"  channel {ch_id}: {ch_info['name']}")
-            print(f"    excitation: {ch_info['excitation']} nm")
-            print(f"    emission: {ch_info['emission']} nm")
-            print(f"    exposure: {ch_info['exposure']} s")
+            # A V5 export records no wavelength and no exposure against
+            # a channel, so print only the fields it does record. The
+            # alternative reads "excitation: None nm".
+            for key, unit in (
+                ('excitation', 'nm'),
+                ('emission', 'nm'),
+                ('exposure', 's'),
+            ):
+                if ch_info.get(key) is not None:
+                    print(f"    {key}: {ch_info[key]} {unit}")
 
         print(f"\nfields: {metadata['fields']}")
         print(f"timepoints: {metadata['timepoints']}")
@@ -2287,14 +2473,12 @@ def napari_get_reader(path):
     
     path = Path(path)
     
-    # Check if this looks like a Phenix experiment directory
-    if path.is_dir():
-        images_path = path / "Images"
-        index_xml_path = images_path / "Index.xml"
-        
-        if images_path.exists() and index_xml_path.exists():
-            return phenix_reader
-    
+    # Check if this looks like a Phenix experiment directory.
+    # _find_export_index knows every index filename Harmony writes, so a
+    # V5 export offers the plugin on the same terms as a V6 or V7 one.
+    if path.is_dir() and _find_export_index(path) is not None:
+        return phenix_reader
+
     return None
 
 
