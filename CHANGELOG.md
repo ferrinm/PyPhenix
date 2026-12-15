@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- An OME-TIFF **Save** now writes `Channel/@Color`, so a reader that honours
+  OME channel colours — napari-tiff, for one — restores the colormaps the
+  viewer showed instead of falling back to greyscale. ([#30])
+
 ### Changed
 
 - **The plate overview renderer moved out of pyphenix.** It now lives in
@@ -26,6 +32,22 @@
   experiment path, the metadata CSV path and the save path. A path typed
   or pasted into the field is still used as before, and a cancelled
   dialog leaves the field untouched. ([#34])
+- An OME-TIFF **Save** is now compressed with zlib (deflate). The result is
+  lossless, and napari and Fiji both read it without `imagecodecs`. ([#30])
+
+### Fixed
+
+- **An OME-TIFF Save opens correctly in Fiji again.** Harmony reports an
+  emission wavelength of 0 for Brightfield. OME types that attribute as
+  `PositiveFloat`, so the 0 made the whole OME-XML schema-invalid,
+  Bio-Formats abandoned the OME reader, and a two-channel plus Brightfield
+  acquisition opened as one flat z-stack with the C/Z/T split lost. A value
+  OME cannot carry is now omitted, and only from the channel that reports
+  it — every real wavelength is still written. ([#30])
+- The same `PositiveFloat` rule now guards `PhysicalSizeX`, `PhysicalSizeY`,
+  `PhysicalSizeZ` and `TimeIncrement`. A zero was already dropped, but a
+  negative value from a malformed `Index.xml` reached the file and
+  invalidated it in exactly the way described above. ([#30])
 
 ### Internal
 
@@ -33,6 +55,7 @@
   `hynek/build-and-inspect-python-package` 3.0.1 to 3.0.2. The installed
   package is unaffected. ([#37])
 
+[#30]: https://github.com/ferrinm/PyPhenix/pull/30
 [#33]: https://github.com/ferrinm/PyPhenix/issues/33
 [#34]: https://github.com/ferrinm/PyPhenix/pull/34
 [#37]: https://github.com/ferrinm/PyPhenix/pull/37

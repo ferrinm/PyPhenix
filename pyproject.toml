@@ -60,6 +60,9 @@ dev = [
     "napari[qt]",
     "pandas",
     "Pillow",
+    # ome-types validates the written OME-XML against the 2016-06 schema in
+    # tests/test_save.py. It is a test-only dependency.
+    "ome-types[lxml]",
     # test_render_matches_golden compares the rendered overview against
     # tests/data/golden per pixel. Matplotlib rasterizes text differently
     # between releases, so the test skips itself unless the version matches
